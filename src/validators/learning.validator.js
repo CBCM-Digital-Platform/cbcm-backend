@@ -138,6 +138,13 @@ const parseMenteeId = (body = {}) => {
 	return { menteeId };
 };
 
+const parseModuleAccess = (body = {}) => {
+	if (body.cycleId !== undefined || body.cycle_id !== undefined) {
+		throw invalid('cycleId must not be provided; it is automatically resolved from the mentor-mentee assignment.');
+	}
+	return {};
+};
+
 const parseQuizSubmission = (body = {}) => {
 	const answers = Array.isArray(body.answers) ? body.answers : [];
 	if (answers.length === 0) {
@@ -282,6 +289,7 @@ module.exports = {
 	parseLearningPermission,
 	parseMentorPermissionGrant,
 	parseMenteeId,
+	parseModuleAccess,
 	parseQuizSubmission,
 	parseQuestion,
 	parseOption,

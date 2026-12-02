@@ -1,28 +1,9 @@
 const moduleDto = require('../dtos/response/module.response.dto');
-const quizResultDto = require('../dtos/response/quiz-result.response.dto');
-
 const toModule = (moduleRecord) => moduleDto.toModule(moduleRecord);
 
 const toModuleDetail = (moduleRecord) => {
 	const value = moduleRecord?.get ? moduleRecord.get({ plain: true }) : (moduleRecord || {});
-	return {
-		...toModule(value),
-		quizzes: Array.isArray(value.quizzes) ? value.quizzes.map((quiz) => ({
-			id: quiz.id,
-			moduleId: quiz.module_id ?? quiz.moduleId ?? null,
-			title: quiz.title,
-			description: quiz.description || null,
-			assessmentStage: quiz.assessment_stage ?? quiz.assessmentStage ?? null,
-			passScore: quiz.pass_score ?? quiz.passScore ?? 0,
-			timeLimitMinutes: quiz.time_limit_minutes ?? quiz.timeLimitMinutes ?? 0,
-			attemptLimit: quiz.attempt_limit ?? quiz.attemptLimit ?? 1,
-			isPublished: Boolean(quiz.is_published ?? quiz.isPublished),
-			isAuthorized: Boolean(quiz.is_authorized ?? quiz.isAuthorized),
-			createdBy: quiz.created_by ?? quiz.createdBy ?? null,
-			createdAt: quiz.created_at ?? null,
-			updatedAt: quiz.updated_at ?? null,
-		})) : [],
-	};
+	return toModule(value);
 };
 
 const toProgress = (progress = {}) => ({
@@ -38,6 +19,11 @@ const toProgress = (progress = {}) => ({
 	lastAccessedAt: progress.last_accessed_at ?? progress.lastAccessedAt ?? null,
 	completedAt: progress.completed_at ?? progress.completedAt ?? null,
 	module: progress.module ? toModule(progress.module) : null,
+	mentee: progress.mentee ? {
+		id: progress.mentee.id,
+		fullName: progress.mentee.full_name ?? progress.mentee.fullName ?? null,
+		email: progress.mentee.email ?? null,
+	} : null,
 });
 
 const toMentorAccess = (grant = {}) => ({
@@ -60,28 +46,10 @@ const toMentorPermission = (grant = {}) => ({
 	...toMentorAccess(grant),
 });
 
-const toQuizAttempt = (attempt = {}) => ({
-	id: attempt.id,
-	quizId: attempt.quiz_id ?? attempt.quizId ?? null,
-	menteeId: attempt.mentee_id ?? attempt.menteeId ?? null,
-	attemptNumber: attempt.attempt_number ?? attempt.attemptNumber ?? 1,
-	score: attempt.score ?? 0,
-	passed: Boolean(attempt.passed),
-	status: attempt.status || 'completed',
-	startedAt: attempt.started_at ?? null,
-	completedAt: attempt.completed_at ?? attempt.ended_at ?? null,
-	createdAt: attempt.created_at ?? null,
-	updatedAt: attempt.updated_at ?? null,
-});
-
-const toQuizResult = (result) => quizResultDto.toQuizResult(result);
-
 module.exports = {
 	toModule,
 	toModuleDetail,
 	toProgress,
 	toMentorAccess,
 	toMentorPermission,
-	toQuizAttempt,
-	toQuizResult,
 };

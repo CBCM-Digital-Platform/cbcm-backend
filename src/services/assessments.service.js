@@ -1,5 +1,5 @@
 // src/services/assessments.service.js
-const { sequelize, Assessment, AssessmentCriteriaScore, AssessmentChecklistItem, AssessmentEvidence, User, Facility, MentorshipCycle, ThematicArea, Assignment, QuizAttempt } = require('../models');
+const { sequelize, Assessment, AssessmentCriteriaScore, AssessmentChecklistItem, AssessmentEvidence, User, Facility, MentorshipCycle, ThematicArea, Assignment } = require('../models');
 const { Op } = require('sequelize');
 const AppError = require('../errors/app-error');
 const { canAccessFacility, canAccessUser, SYSTEM_ADMIN_ROLES, FACILITY_ADMIN_ROLES } = require('../constants/roles.constants');
@@ -23,27 +23,6 @@ const ASSESSMENT_FIELDS = [
 	'post_test_score', 'post_test_passed', 'post_test_quiz_id', 'post_test_quiz_attempt_id', 'post_test_synced_at',
 	'passing_rule_id', 'passing_rule_snapshot', 'finalized_at',
 ];
-
-// Quiz stage terminology. assessment_stage on quizzes/attempts is the
-// authoritative configuration; assessment_component ('pre_test'/'post_test',
-// legacy 'criteria'/'theory') is supported for historical rows.
-const STAGE_TO_COMPONENT = { PRETEST: 'pre_test', POST_TEST: 'post_test' };
-const COMPONENT_TO_STAGE = {
-	pre_test: 'PRETEST', criteria: 'PRETEST',
-	post_test: 'POST_TEST', theory: 'POST_TEST',
-};
-const COMPONENT_ALIASES = {
-	pre_test: ['pre_test', 'criteria'],
-	post_test: ['post_test', 'theory'],
-};
-
-function normalizeStage(input) {
-	if (!input) return null;
-	const value = String(input).toUpperCase();
-	if (value === 'PRETEST' || value === 'PRE_TEST') return 'PRETEST';
-	if (value === 'POST_TEST' || value === 'POSTTEST') return 'POST_TEST';
-	return COMPONENT_TO_STAGE[input] || null;
-}
 
 const PRACTICAL_RESPONSE_STATUSES = ['performed_correctly', 'needs_improvement', 'not_observed', 'not_applicable'];
 
@@ -126,126 +105,6 @@ function assertCanManageAssessmentResults(assessment, actor) {
 	if (actor.role === Role.MENTOR && Number(assessment.mentor_id) === Number(actor.id)) return;
 	if (actor.role === Role.FACILITY_ADMIN && canAccessFacility(actor, assessment.facility_id)) return;
 	throw new AppError('You do not have permission to manage this assessment.', 403, 'FORBIDDEN');
-}
-
-// Returns the quizzes mapped to an assessment for a given stage. Quizzes are
-// matched by assessment_stage (authoritative) or the legacy
-// assessment_component value, and may be owned by the thematic area directly
-// or by any published/authorized module of that thematic area.
-async function findMappedQuizzes(assessment, stage) {
-	if (assessment.thematic_area_id === null || assessment.thematic_area_id === undefined) {
-		return { configured: false, reason: 'Assessment has no thematic area mapped.', quizzes: [] };
-	}
-
-	const { LearningModule, Quiz } = require('../models');
-	const component = STAGE_TO_COMPONENT[stage];
-	const componentAliases = COMPONENT_ALIASES[component] || [component];
-	const modules = await LearningModule.findAll({
-		where: {
-			thematic_area_id: assessment.thematic_area_id,
-			status: 'published',
-			is_published: true,
-			is_authorized: true,
-		},
-		attributes: ['id'],
-	});
-	const moduleIds = modules.map((module) => module.id);
-
-	const ownership = [{ thematic_area_id: assessment.thematic_area_id }];
-	if (moduleIds.length > 0) ownership.push({ module_id: { [Op.in]: moduleIds } });
-
-	const quizzes = await Quiz.findAll({
-		where: {
-			[Op.and]: [
-				{ [Op.or]: ownership },
-				{
-					[Op.or]: [
-						{ assessment_stage: stage },
-						{ assessment_component: { [Op.in]: componentAliases } },
-					],
-				},
-			],
-			is_published: true,
-			is_authorized: true,
-		},
-		order: [['id', 'ASC']],
-	});
-	return { configured: true, quizzes };
-}
-
-async function getMappedQuizAttempt(assessment, componentOrStage) {
-	const stage = normalizeStage(componentOrStage);
-	if (!stage) {
-		return { configured: false, reason: `Unknown assessment component '${componentOrStage}'.`, quizzes: [] };
-	}
-
-	const mapped = await findMappedQuizzes(assessment, stage);
-	if (!mapped.configured) return { ...mapped, reason: mapped.reason };
-	if (mapped.quizzes.length === 0) {
-		return {
-			configured: false,
-			reason: `No published and authorized ${stage === 'PRETEST' ? 'pre-test' : 'post-test'} quiz is mapped for this assessment.`,
-			quizzes: [],
-		};
-	}
-	if (mapped.quizzes.length > 1) {
-		return {
-			configured: true,
-			ambiguous: true,
-			reason: `Multiple ${stage === 'PRETEST' ? 'pre-test' : 'post-test'} quizzes are mapped for this assessment scope.`,
-			quizzes: mapped.quizzes,
-		};
-	}
-
-	const quiz = mapped.quizzes[0];
-	const attemptNumberWhere = Number(quiz.attempt_limit) > 0
-		? { [Op.between]: [1, Number(quiz.attempt_limit)] }
-		: { [Op.gte]: 1 };
-	const cycleScope = assessment.cycle_id
-		? { [Op.or]: [{ cycle_id: assessment.cycle_id }, { cycle_id: null }] }
-		: {};
-	const attempt = await QuizAttempt.findOne({
-		where: {
-			quiz_id: quiz.id,
-			mentee_id: assessment.mentee_id,
-			status: 'completed',
-			completed_at: { [Op.ne]: null },
-			attempt_number: attemptNumberWhere,
-			...cycleScope,
-		},
-		order: [['completed_at', 'DESC'], ['attempt_number', 'DESC'], ['id', 'DESC']],
-	});
-
-	if (!attempt
-		|| Number(attempt.quiz_id) !== Number(quiz.id)
-		|| Number(attempt.mentee_id) !== Number(assessment.mentee_id)
-		|| attempt.status !== 'completed'
-		|| !attempt.completed_at
-		|| !Number.isInteger(Number(attempt.attempt_number))
-		|| Number(attempt.attempt_number) < 1
-		|| (Number(quiz.attempt_limit) > 0 && Number(attempt.attempt_number) > Number(quiz.attempt_limit))) {
-		return { configured: true, quiz, quizzes: mapped.quizzes, reason: 'No valid completed quiz attempt found.' };
-	}
-
-	// Passing thresholds are percentages (0-100); prefer the attempt's
-	// percentage_score and fall back to the raw score for legacy attempts.
-	const scoreValue = attempt.percentage_score ?? attempt.score;
-	if (scoreValue === null || scoreValue === undefined || scoreValue === '') {
-		return { configured: true, quiz, quizzes: mapped.quizzes, reason: 'Completed quiz attempt has an invalid score.' };
-	}
-	const score = Number(scoreValue);
-	if (!Number.isFinite(score) || score < 0 || score > 100) {
-		return { configured: true, quiz, quizzes: mapped.quizzes, reason: 'Completed quiz attempt has an invalid score.' };
-	}
-	return { configured: true, quiz, quizzes: mapped.quizzes, attempt, score };
-}
-
-async function hasMappedQuiz(assessment, componentOrStage) {
-	const stage = normalizeStage(componentOrStage);
-	if (!stage) return false;
-	if (assessment.thematic_area_id === null || assessment.thematic_area_id === undefined) return false;
-	const mapped = await findMappedQuizzes(assessment, stage);
-	return mapped.quizzes.length > 0;
 }
 
 async function listAssessments({ page = 1, limit = 20, mentee_id, mentor_id, facility_id, cycle_id, thematic_area_id, status }, actor) {
@@ -450,8 +309,7 @@ async function finalizeAssessment(id, actor) {
 	}
 
 	// Pre-test is informational and optional: finalization never requires a
-	// pre-test result. When one exists (a synced quiz score or manually
-	// recorded rubric rows) it is summarized below for reporting only.
+	// pre-test result. When one exists it is summarized for reporting only.
 	const criteriaScores = await AssessmentCriteriaScore.findAll({ where: { assessment_id: id } });
 	const hasSyncedPreTest = assessment.pre_test_score !== null && assessment.pre_test_score !== undefined;
 	const scoredCriteria = criteriaScores.filter((cs) => cs.score !== null && cs.score !== undefined);
@@ -481,17 +339,16 @@ async function finalizeAssessment(id, actor) {
 	}
 	const thresholds = passingRulesService.ruleThresholds(passingRule);
 
-	// Pre-test summary (informational only): the synced quiz result takes
-	// precedence, otherwise the average of recorded pre-test (criteria) rubric
-	// scores. When no pre-test data exists these stay null.
+	// Pre-test summary (informational only): use the stored score when present,
+	// otherwise the average of recorded pre-test rubric scores.
 	const hasPreTestData = hasSyncedPreTest || scoredCriteria.length > 0;
 	const aggregateScore = hasSyncedPreTest
 		? Number(assessment.pre_test_score)
 		: hasPreTestData ? scoredCriteria.reduce((sum, cs) => sum + cs.score, 0) / scoredCriteria.length : null;
 	const preTestPassed = aggregateScore !== null ? aggregateScore >= thresholds.pre_test : null;
 
-	// Post-test score: synced quiz result (post_test_score) with legacy
-	// theory_score fallback.
+	// The Exam result is synchronized into post_test_score; theory_score is
+	// retained as a historical compatibility mirror.
 	const postTestScore = assessment.post_test_score ?? assessment.theory_score ?? null;
 	const postTestPassed = postTestScore !== null && postTestScore !== undefined
 		? postTestScore >= thresholds.post_test
@@ -602,10 +459,6 @@ async function setPreTestScores(id, payload, actor) {
 	if (!assessment) throw new AppError('Assessment was not found.', 404, 'ASSESSMENT_NOT_FOUND');
 
 	assertCanManageAssessmentResults(assessment, actor);
-	if (await hasMappedQuiz(assessment, 'PRETEST')) {
-		throw new AppError('Pre-test scores are derived from the completed quiz and cannot be overridden manually.', 400, 'MANUAL_OVERRIDE_FORBIDDEN');
-	}
-
 	// Only draft or in-review assessments can be scored
 	if (assessment.status !== AssessmentStatus.DRAFT && assessment.status !== AssessmentStatus.IN_REVIEW) {
 		throw new AppError('Only draft or in-review assessments can be scored.', 400, 'INVALID_STATUS');
@@ -663,10 +516,6 @@ async function setPostTestScore(id, payload, actor) {
 	if (!assessment) throw new AppError('Assessment was not found.', 404, 'ASSESSMENT_NOT_FOUND');
 
 	assertCanManageAssessmentResults(assessment, actor);
-	if (await hasMappedQuiz(assessment, 'POST_TEST')) {
-		throw new AppError('Post-test scores are derived from the completed quiz and cannot be overridden manually.', 400, 'MANUAL_OVERRIDE_FORBIDDEN');
-	}
-
 	// Only draft or in-review assessments can be updated
 	if (assessment.status !== AssessmentStatus.DRAFT && assessment.status !== AssessmentStatus.IN_REVIEW) {
 		throw new AppError('Only draft or in-review assessments can be updated.', 400, 'INVALID_STATUS');
@@ -869,175 +718,53 @@ async function setPracticalResult(id, payload, actor) {
 }
 
 // ---------------------------------------------------------------------------
-// Pre-test / post-test quiz synchronization
-// ---------------------------------------------------------------------------
+// Applies a completed independent Exam POST_TEST result to the existing
+// assessment record. This deliberately does not resolve retired assessment-engine data.
+async function syncPostTestFromExam({ menteeId, cycleId, thematicAreaId, percentage, evaluatedAt }) {
+	const score = Number(percentage);
+	if (!Number.isFinite(score) || score < 0 || score > 100) {
+		throw new AppError('Exam percentage must be between 0 and 100.', 400, 'VALIDATION_ERROR');
+	}
+	if (menteeId == null || cycleId == null || thematicAreaId == null) {
+		throw new AppError('Exam result assessment scope is incomplete.', 400, 'VALIDATION_ERROR');
+	}
 
-// Applies an already-resolved quiz result to one assessment. Used both by the
-// manual sync endpoints and by automatic synchronization on quiz submission.
-// `result` must contain { quiz, attempt, score }.
-async function applyQuizResultToAssessment(assessment, stage, result, actorId = null) {
-	const thresholds = await resolvePassingThresholds(assessment);
-	const isPreTest = stage === 'PRETEST';
-	const score = Number(result.score);
-	const passed = score >= (isPreTest ? thresholds.pre_test : thresholds.post_test);
-	const now = new Date();
-
-	const updateData = isPreTest
-		? {
-			pre_test_score: score,
-			pre_test_passed: passed,
-			pre_test_quiz_id: result.quiz.id,
-			pre_test_quiz_attempt_id: result.attempt.id,
-			pre_test_synced_at: now,
-			// Legacy mirrors kept for existing clients.
-			aggregate_score: score,
+	return sequelize.transaction(async (transaction) => {
+		const assessments = await repository.findEligibleForExamResult(
+			{ menteeId, cycleId, thematicAreaId },
+			{ transaction, lock: transaction.LOCK?.UPDATE },
+		);
+		if (!assessments.length) {
+			return { synced: false, reason: 'No draft or in-review assessment exists for this exam result scope.' };
 		}
-		: {
+		if (assessments.length > 1) {
+			throw new AppError('Multiple eligible assessments match this Exam result.', 409, 'AMBIGUOUS_ASSESSMENT');
+		}
+
+		const assessment = assessments[0];
+		const passingRule = await passingRulesService.getActivePassingRule(assessment.cycle_id, assessment.thematic_area_id);
+		if (!passingRule) {
+			throw new AppError('No active passing rule is configured for this assessment scope.', 422, 'NO_ACTIVE_PASSING_RULE');
+		}
+		const thresholds = passingRulesService.ruleThresholds(passingRule);
+		const passed = score >= thresholds.post_test;
+		const updateData = {
 			post_test_score: score,
 			post_test_passed: passed,
-			post_test_quiz_id: result.quiz.id,
-			post_test_quiz_attempt_id: result.attempt.id,
-			post_test_synced_at: now,
-			// Legacy mirrors kept for existing clients.
+			post_test_synced_at: evaluatedAt || new Date(),
+			// Keep the theory compatibility fields synchronized for existing assessment consumers.
 			theory_score: score,
 			theory_passed: passed,
 		};
-	if (assessment.status === AssessmentStatus.DRAFT) {
-		updateData.status = AssessmentStatus.IN_REVIEW;
-	}
-	if (actorId !== null && actorId !== undefined) updateData.updated_by = actorId;
+		if (assessment.status === AssessmentStatus.DRAFT) updateData.status = AssessmentStatus.IN_REVIEW;
 
-	await sequelize.transaction(async (transaction) => {
-		if (isPreTest) {
-			// Replace only quiz-derived pre-test rows; manually recorded rubric
-			// rows are preserved.
-			await AssessmentCriteriaScore.destroy({
-				where: {
-					assessment_id: assessment.id,
-					criterion: { [Op.like]: 'quiz:%' },
-				},
-				transaction,
-			});
-			await AssessmentCriteriaScore.create({
-				assessment_id: assessment.id,
-				criterion: `quiz:${result.quiz.id}:attempt:${result.attempt.id}`,
-				score,
-			}, { transaction });
-		}
-		await Assessment.update(updateData, { where: { id: assessment.id }, transaction });
+		const [updated] = await Assessment.update(updateData, {
+			where: { id: assessment.id, status: { [Op.in]: [AssessmentStatus.DRAFT, AssessmentStatus.IN_REVIEW] } },
+			transaction,
+		});
+		if (!updated) return { synced: false, reason: 'Assessment is no longer eligible for Exam result synchronization.' };
+		return { synced: true, assessmentId: assessment.id, score, passed };
 	});
-
-	return {
-		synced: true,
-		stage,
-		score,
-		passed,
-		quiz_id: result.quiz.id,
-		quiz_attempt_id: result.attempt.id,
-		attempt_number: result.attempt.attempt_number ?? null,
-		completed_at: result.attempt.completed_at ?? null,
-	};
-}
-
-async function resolvePassingThresholds(assessment) {
-	const passingRule = await passingRulesService.getActivePassingRule(assessment.cycle_id, assessment.thematic_area_id);
-	if (!passingRule) {
-		throw new AppError('No active passing rule is configured for this assessment scope. Please contact an administrator.', 422, 'NO_ACTIVE_PASSING_RULE');
-	}
-	return passingRulesService.ruleThresholds(passingRule);
-}
-
-async function syncQuizComponentFromAttempt(assessmentId, componentOrStage, actor) {
-	const assessment = await repository.findById(assessmentId);
-	if (!assessment) throw new AppError('Assessment was not found.', 404, 'ASSESSMENT_NOT_FOUND');
-	assertCanManageAssessmentResults(assessment, actor);
-	if (assessment.status !== AssessmentStatus.DRAFT && assessment.status !== AssessmentStatus.IN_REVIEW) {
-		throw new AppError('Only draft or in-review assessments can be updated.', 400, 'INVALID_STATUS');
-	}
-
-	const stage = normalizeStage(componentOrStage);
-	const result = await getMappedQuizAttempt(assessment, stage);
-	if (!result.configured) return { synced: false, stage, reason: result.reason };
-	if (result.ambiguous) {
-		throw new AppError(result.reason, 409, 'AMBIGUOUS_ASSESSMENT_QUIZZES');
-	}
-	if (!result.attempt) return { synced: false, stage, reason: result.reason };
-
-	const applied = await applyQuizResultToAssessment(assessment, stage, result, actor.id);
-	return applied;
-}
-
-async function syncPreTestFromQuiz(assessmentId, actor) {
-	return syncQuizComponentFromAttempt(assessmentId, 'PRETEST', actor);
-}
-
-async function syncPostTestFromQuiz(assessmentId, actor) {
-	return syncQuizComponentFromAttempt(assessmentId, 'POST_TEST', actor);
-}
-
-// Automatic synchronization: called when a quiz attempt is completed. Finds
-// draft/in-review assessments for the same mentee, cycle and thematic area and
-// applies the completed attempt when its quiz is the mapped quiz for the
-// attempt's stage. Idempotent and safe to call repeatedly.
-async function syncCompletedQuizAttempt({ quiz, attempt, assessmentStage, cycleId, thematicAreaId }) {
-	const stage = normalizeStage(assessmentStage || quiz?.assessment_stage);
-	if (!stage || !attempt || !quiz) return { synced: 0, skipped: 0, reason: 'Not an assessment-stage quiz attempt.' };
-
-	const { LearningModule } = require('../models');
-	let areaId = thematicAreaId ?? quiz.thematic_area_id ?? null;
-	if (!areaId && quiz.module_id) {
-		const module = await LearningModule.findByPk(quiz.module_id, { attributes: ['thematic_area_id'] });
-		areaId = module?.thematic_area_id ?? null;
-	}
-	if (!areaId) return { synced: 0, skipped: 0, reason: 'Quiz is not scoped to a thematic area.' };
-
-	const where = {
-		mentee_id: attempt.mentee_id,
-		thematic_area_id: areaId,
-		status: { [Op.in]: [AssessmentStatus.DRAFT, AssessmentStatus.IN_REVIEW] },
-	};
-	if (cycleId !== undefined && cycleId !== null) where.cycle_id = cycleId;
-	const assessments = await Assessment.findAll({ where });
-
-	let synced = 0;
-	let skipped = 0;
-	for (const assessment of assessments) {
-		try {
-			// The completed quiz must be the (unambiguous) mapped quiz for this
-			// stage, otherwise the attempt does not belong to this assessment.
-			const mapped = await findMappedQuizzes(assessment, stage);
-			if (mapped.quizzes.length !== 1 || Number(mapped.quizzes[0].id) !== Number(quiz.id)) {
-				skipped += 1;
-				continue;
-			}
-			// Latest completed attempt wins: never let an older attempt overwrite
-			// a newer synced result.
-			const syncedAttemptId = stage === 'PRETEST' ? assessment.pre_test_quiz_attempt_id : assessment.post_test_quiz_attempt_id;
-			if (syncedAttemptId && Number(syncedAttemptId) !== Number(attempt.id)) {
-				const previous = await QuizAttempt.findByPk(syncedAttemptId, { attributes: ['completed_at'] });
-				const previousCompleted = previous?.completed_at ? new Date(previous.completed_at) : null;
-				const currentCompleted = attempt.completed_at ? new Date(attempt.completed_at) : null;
-				if (previousCompleted && currentCompleted && currentCompleted < previousCompleted) {
-					skipped += 1;
-					continue;
-				}
-			}
-			const score = Number(attempt.percentage_score ?? attempt.score);
-			if (!Number.isFinite(score) || score < 0 || score > 100) {
-				skipped += 1;
-				continue;
-			}
-			const result = { quiz, attempt, score };
-			await applyQuizResultToAssessment(assessment, stage, result);
-			synced += 1;
-		} catch (error) {
-			// A missing passing rule or other per-assessment issue must not fail
-			// the quiz submission itself.
-			console.error(`Auto-sync of quiz attempt ${attempt.id} to assessment ${assessment.id} failed:`, error.message);
-			skipped += 1;
-		}
-	}
-	return { synced, skipped };
 }
 
 async function getCertificateEligibility(assessmentId, actor) {
@@ -1064,25 +791,18 @@ async function getCertificateEligibility(assessmentId, actor) {
 	}
 	const thresholds = passingRulesService.ruleThresholds(passingRule);
 
-	// Pre-test is diagnostic/informational: it is recorded and reported but is
-	// NOT a certificate eligibility requirement. A missing or failed pre-test
-	// never blocks eligibility.
-	const preTestQuizResult = await getMappedQuizAttempt(assessment, 'PRETEST');
-	const preTestScore = assessment.pre_test_score ?? (preTestQuizResult.attempt ? preTestQuizResult.score : null);
+	// Pre-test is diagnostic/informational and is not a certificate
+	// requirement. Use only assessment-level stored data; no retired Quiz
+	// attempt fallback is consulted.
+	const preTestScore = assessment.pre_test_score ?? null;
 	const preTestCompleted = preTestScore !== null && preTestScore !== undefined;
-	const preTestStatus = preTestQuizResult.ambiguous && assessment.pre_test_score == null
-		? 'pending'
-		: !preTestCompleted ? 'pending' : preTestScore >= thresholds.pre_test ? 'passed' : 'failed';
+	const preTestStatus = !preTestCompleted ? 'pending' : preTestScore >= thresholds.pre_test ? 'passed' : 'failed';
 
-	// Post-test: mandatory score-based requirement. Prefer the synced quiz
-	// result stored on the assessment; fall back to a live lookup of the
-	// mapped quiz attempt for legacy records.
-	const postTestQuizResult = await getMappedQuizAttempt(assessment, 'POST_TEST');
-	const postTestScore = assessment.post_test_score ?? assessment.theory_score ?? (postTestQuizResult.attempt ? postTestQuizResult.score : null);
+	// Post-test is the mandatory theory score. Exam synchronization writes the
+	// assessment fields; theory_score remains a stored compatibility fallback.
+	const postTestScore = assessment.post_test_score ?? assessment.theory_score ?? null;
 	const postTestCompleted = postTestScore !== null && postTestScore !== undefined;
-	const postTestStatus = postTestQuizResult.ambiguous && assessment.post_test_score == null && assessment.theory_score == null
-		? 'pending'
-		: !postTestCompleted ? 'pending' : postTestScore >= thresholds.post_test ? 'passed' : 'failed';
+	const postTestStatus = !postTestCompleted ? 'pending' : postTestScore >= thresholds.post_test ? 'passed' : 'failed';
 
 	// Eligibility requires a recorded practical result, not checklist-only scores.
 	const practicalCompleted = assessment.practical_score !== null && assessment.practical_score !== undefined;
@@ -1118,16 +838,16 @@ async function getCertificateEligibility(assessmentId, actor) {
 		status: preTestStatus,
 		informational: true,
 		required_for_certificate: false,
-		quiz_id: assessment.pre_test_quiz_id ?? preTestQuizResult.quiz?.id ?? null,
-		quiz_attempt_id: assessment.pre_test_quiz_attempt_id ?? preTestQuizResult.attempt?.id ?? null,
+		quiz_id: assessment.pre_test_quiz_id ?? null,
+		quiz_attempt_id: assessment.pre_test_quiz_attempt_id ?? null,
 	};
 	const postTestComponent = {
 		score: postTestScore,
 		minimum_score: thresholds.post_test,
 		status: postTestStatus,
 		required_for_certificate: true,
-		quiz_id: assessment.post_test_quiz_id ?? postTestQuizResult.quiz?.id ?? null,
-		quiz_attempt_id: assessment.post_test_quiz_attempt_id ?? postTestQuizResult.attempt?.id ?? null,
+		quiz_id: assessment.post_test_quiz_id ?? null,
+		quiz_attempt_id: assessment.post_test_quiz_attempt_id ?? null,
 	};
 	const practicalComponent = {
 		score: assessment.practical_score,
@@ -1372,9 +1092,7 @@ module.exports = {
 	setChecklistItems,
 	addEvidence,
 	setPracticalResult,
-	syncPreTestFromQuiz,
-	syncPostTestFromQuiz,
-	syncCompletedQuizAttempt,
+	syncPostTestFromExam,
 	getCertificateEligibility,
 	getApplicablePracticalChecklists,
 	submitPracticalEvaluation,

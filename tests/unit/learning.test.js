@@ -29,7 +29,7 @@ test('learning module validation rejects empty titles and invalid ids', () => {
 	assert.deepEqual(validator.parseMenteeId({ mentee_id: '7' }), { menteeId: 7 });
 });
 
-test('module response mappings omit retired contents and retain module and quiz fields', () => {
+test('module response mappings omit retired contents and quiz data', () => {
   const moduleRecord = {
     id: 5,
     title: 'Resource-backed module',
@@ -69,15 +69,19 @@ test('module response mappings omit retired contents and retain module and quiz 
     quizzes: [{ id: 9, module_id: 5, title: 'Knowledge check' }],
   });
   assert.equal(Object.hasOwn(detail, 'contents'), false);
-  assert.equal(detail.quizzes[0].id, 9);
+  assert.equal(Object.hasOwn(detail, 'quizzes'), false);
 });
 
 test('module progress lookup honors the explicit cycle and does not silently reuse legacy null-cycle rows', async () => {
 	const originalFindOne = models.LearningModuleProgress.findOne;
 	const originalMentorPermissionFindOne = models.LearningModuleMentorPermission.findOne;
 	const originalAssignmentFindOne = models.Assignment.findOne;
+	const originalAssignmentFindAll = models.Assignment.findAll;
 	const originalUserFindOne = models.User.findOne;
+	const originalUserFindByPk = models.User.findByPk;
 	const originalModuleFindByPk = models.LearningModule.findByPk;
+	const originalCycleFacilityFindOne = models.CycleFacility.findOne;
+	const originalCycleThematicAreaFindOne = models.CycleThematicArea.findOne;
 	const seen = [];
 	models.LearningModuleProgress.findOne = async ({ where }) => {
 		seen.push(where);
@@ -87,25 +91,34 @@ test('module progress lookup honors the explicit cycle and does not silently reu
 	};
 	models.LearningModuleMentorPermission.findOne = async () => ({ id: 1 });
 	models.Assignment.findOne = async () => ({ id: 1 });
+	models.Assignment.findAll = async () => [{ facility_id: 1, cycle_id: 2, thematic_area_id: 1 }];
 	models.User.findOne = async (query) => {
 		if (query && query.where && query.where.id === 12) return { id: 12, role: 'mentor' };
 		if (query && query.where && query.where.id === 9) return { id: 9, role: 'mentee', facility_id: 1 };
 		return { id: query?.where?.id, role: 'mentee', facility_id: 1 };
 	};
+	models.User.findByPk = async (id) => ({ id, role: Number(id) === 12 ? 'mentor' : 'mentee', facility_id: 1 });
 	models.LearningModule.findByPk = async () => ({ id: 4, thematic_area_id: 1 });
+	models.CycleFacility.findOne = async () => ({ id: 1 });
+	models.CycleThematicArea.findOne = async () => ({ id: 1 });
 	try {
 		const progress = await repository.getModuleProgress({ menteeId: 9, moduleId: 4, cycleId: 2 });
 		assert.ok(progress);
 		assert.equal(seen[0].cycle_id, 2);
 		assert.notEqual(seen[0].cycle_id, null);
     assert.equal(await repository.getModuleProgress({ menteeId: 9, moduleId: 4, cycleId: 3 }), null);
-    assert.equal(seen.length, 2, 'explicit cycle lookup must not issue a legacy null-cycle fallback query');
+	    assert.equal(seen.length, 3, 'cycle lookup plus active-grant validation should use cycle-scoped rows only');
+	    assert.equal(seen.some((where) => where.cycle_id === null), false, 'explicit cycle lookup must not issue a legacy null-cycle fallback query');
 	} finally {
 		models.LearningModuleProgress.findOne = originalFindOne;
 		models.LearningModuleMentorPermission.findOne = originalMentorPermissionFindOne;
 		models.Assignment.findOne = originalAssignmentFindOne;
+		models.Assignment.findAll = originalAssignmentFindAll;
 		models.User.findOne = originalUserFindOne;
+		models.User.findByPk = originalUserFindByPk;
 		models.LearningModule.findByPk = originalModuleFindByPk;
+		models.CycleFacility.findOne = originalCycleFacilityFindOne;
+		models.CycleThematicArea.findOne = originalCycleThematicAreaFindOne;
 	}
 });
 
@@ -170,7 +183,6 @@ test('Resource progress calculation counts each required visible Resource once',
 		{ id: 8, title: 'Audio', is_required: true, category: null },
 		{ id: 4, title: 'Optional', is_required: false, category: null },
 		{ id: 5, title: 'Guide', is_required: true, category: LearningMaterialCategory.FACILITATOR_GUIDE },
-		{ id: 6, title: 'Key', is_required: true, category: LearningMaterialCategory.ANSWER_KEY },
 	];
 	const assignments = [
 		{ id: 1, resource_id: 1, assignment_status: 'active', completed_at: new Date(), assigned_at: new Date('2026-01-01') },
@@ -179,11 +191,11 @@ test('Resource progress calculation counts each required visible Resource once',
 		{ id: 4, resource_id: 3, assignment_status: 'active', completed_at: new Date(), assigned_at: new Date('2026-01-01') },
 	];
 	const progress = resourceProgressService.calculateResourceProgress(resources, assignments);
-	assert.equal(progress.totalRequiredResources, 5);
-	assert.equal(progress.completedRequiredResources, 3);
+	assert.equal(progress.totalRequiredResources, 4);
+	assert.equal(progress.completedRequiredResources, 2);
 	assert.equal(progress.incompleteRequiredResources, 2);
-	assert.equal(progress.completionPercentage, 60);
-	assert.equal(progress.resources.length, 5);
+	assert.equal(progress.completionPercentage, 50);
+	assert.equal(progress.resources.length, 4);
 });
 
 test('latest assignment overrides older completions and zero requirements remain at zero percent', () => {
@@ -232,9 +244,6 @@ test('module deletion preserves legacy content and completion history', async ()
   const originals = {
     transaction: models.sequelize.transaction,
     moduleFindByPk: models.LearningModule.findByPk,
-    quizFindAll: models.Quiz.findAll,
-    questionFindAll: models.QuizQuestion.findAll,
-    attemptFindAll: models.QuizAttempt.findAll,
     moduleProgressCount: models.LearningModuleProgress.count,
     contentProgressCount: models.LearningContentProgress.count,
     contentDestroy: models.LearningModuleContent.destroy,
@@ -244,9 +253,6 @@ test('module deletion preserves legacy content and completion history', async ()
   let legacyRowsDeleted = false;
   models.sequelize.transaction = async (callback) => callback({});
   models.LearningModule.findByPk = async () => ({ id: 32, destroy: async () => { legacyRowsDeleted = true; } });
-  models.Quiz.findAll = async () => [];
-  models.QuizQuestion.findAll = async () => [];
-  models.QuizAttempt.findAll = async () => [];
   models.LearningModuleProgress.count = async () => 0;
   models.LearningContentProgress.count = async () => 1;
   models.LearningModuleContent.destroy = async () => { legacyRowsDeleted = true; };
@@ -258,9 +264,6 @@ test('module deletion preserves legacy content and completion history', async ()
   } finally {
     models.sequelize.transaction = originals.transaction;
     models.LearningModule.findByPk = originals.moduleFindByPk;
-    models.Quiz.findAll = originals.quizFindAll;
-    models.QuizQuestion.findAll = originals.questionFindAll;
-    models.QuizAttempt.findAll = originals.attemptFindAll;
     models.LearningModuleProgress.count = originals.moduleProgressCount;
     models.LearningContentProgress.count = originals.contentProgressCount;
     models.LearningModuleContent.destroy = originals.contentDestroy;
@@ -272,22 +275,22 @@ test('module deletion preserves legacy content and completion history', async ()
 test('assigned mentors can grant and revoke whole-module access for their mentee', async () => {
 	const originals = {
 		getModuleById: repository.getModuleById,
-		hasModuleMentorAccess: repository.hasModuleMentorAccess,
-		hasActiveMentorAssignment: repository.hasActiveMentorAssignment,
+		listActiveMentorMenteeContexts: repository.listActiveMentorMenteeContexts,
 		isMentee: repository.isMentee,
 		assignModuleToMentee: repository.assignModuleToMentee,
 		revokeModuleAssignment: repository.revokeModuleAssignment,
 	};
 	const actor = { id: 4, role: 'mentor' };
 	const progress = { id: 9, module_id: 3, mentee_id: 8, assigned_by: 4, status: 'not_started' };
-	repository.getModuleById = async () => ({ id: 3, status: 'published', is_published: true, is_authorized: true });
-	repository.hasModuleMentorAccess = async () => true;
-	repository.hasActiveMentorAssignment = async ({ mentorId, menteeId, moduleId }) => mentorId === 4 && menteeId === 8 && moduleId === 3;
+	repository.getModuleById = async () => ({ id: 3, thematic_area_id: 5, status: 'published', is_published: true, is_authorized: true });
+	repository.listActiveMentorMenteeContexts = async ({ mentorId, menteeId, thematicAreaId }) => (
+		mentorId === 4 && menteeId === 8 && thematicAreaId === 5 ? [{ cycle_id: 6, thematic_area_id: 5 }] : []
+	);
 	repository.isMentee = async (menteeId) => menteeId === 8;
 	repository.assignModuleToMentee = async (input) => ({ ...progress, ...input });
 	repository.revokeModuleAssignment = async () => true;
 	try {
-		assert.deepEqual(await service.assignModuleToMentee({ moduleId: 3, menteeId: 8, actor }), { ...progress, moduleId: 3, menteeId: 8, mentorId: 4 });
+		assert.deepEqual(await service.assignModuleToMentee({ moduleId: 3, menteeId: 8, actor }), { ...progress, moduleId: 3, menteeId: 8, mentorId: 4, cycleId: 6 });
 		assert.deepEqual(await service.revokeModuleAssignment({ moduleId: 3, menteeId: 8, actor }), { revoked: true });
 		await assert.rejects(service.assignModuleToMentee({ moduleId: 3, menteeId: 99, actor }), { statusCode: 403 });
 	} finally {
@@ -637,128 +640,6 @@ test('mentors cannot open unpublished or unauthorized modules despite active ass
   }
 });
 
-test('learning quiz submission requires publication, access, and confirmation before scoring', async () => {
-  const originals = {
-    getModuleById: repository.getModuleById,
-    getQuizById: repository.getQuizById,
-    getModuleProgress: repository.getModuleProgress,
-    submitQuiz: repository.submitQuiz,
-  };
-  const originalGetResourceProgress = resourceProgressService.getProgress;
-  const originalCreateNotification = notificationService.createNotification;
-  let resourceProgressRequest;
-  let notification;
-  repository.getModuleById = async (id) => ({ id, status: 'published', is_published: true, is_authorized: true });
-  repository.getQuizById = async (id) => ({ id, module_id: 4, is_published: true, is_authorized: true });
-  repository.getModuleProgress = async ({ cycleId }) => (cycleId === 7 ? { status: 'not_started' } : null);
-  resourceProgressService.getProgress = async (input) => {
-    resourceProgressRequest = input;
-    return {
-      cycleId: 7,
-      status: 'completed',
-      totalRequiredResources: 1,
-      incompleteRequiredResources: 0,
-      completionPercentage: 100,
-    };
-  };
-  repository.submitQuiz = async ({ quizId, menteeId, answers }) => ({
-    id: 9,
-    quizId,
-    menteeId,
-    score: 2,
-    totalPoints: 3,
-    passed: true,
-    status: 'completed',
-    submittedAt: new Date(),
-    answers,
-  });
-  notificationService.createNotification = async (input) => { notification = input; };
-
-  try {
-    const result = await service.submitQuiz({
-      quizId: 17,
-      menteeId: 4,
-      cycleId: 7,
-      answers: [{ questionId: 1, selectedOptionIds: [2] }],
-    });
-    assert.equal(resourceProgressRequest.cycleId, 7);
-    assert.equal(resourceProgressRequest.module.id, 4);
-    assert.equal(result.quizId, 17);
-    assert.equal(result.menteeId, 4);
-    assert.equal(result.passed, true);
-    assert.deepEqual(notification, {
-      userId: 4,
-      type: NotificationType.QUIZ_RESULT_FINALIZED,
-      title: 'Quiz result finalized',
-      body: 'Your quiz result is finalized: 2/3 points.',
-      referenceType: 'quiz_attempt',
-      referenceId: 9,
-    });
-  } finally {
-    Object.assign(repository, originals);
-    resourceProgressService.getProgress = originalGetResourceProgress;
-    notificationService.createNotification = originalCreateNotification;
-  }
-});
-
-test('quiz route ID and submission validation is enforced before service access', () => {
-  assert.throws(() => validator.parseId('abc', 'quizId'), { statusCode: 400 });
-  assert.deepEqual(validator.parseQuizSubmission({ answers: [{ questionId: '5', selectedOptionIds: [1, 2] }] }).answers[0], {
-    questionId: 5,
-    selectedOptionId: null,
-    selectedOptionIds: [1, 2],
-  });
-});
-
-test('quiz controllers forward the parsed cycle selection to every mentee eligibility operation', async () => {
-  const originals = {
-    getQuizByModule: service.getQuizByModule,
-    getQuizByModuleForViewer: service.getQuizByModuleForViewer,
-    getQuiz: service.getQuiz,
-    startQuizAttempt: service.startQuizAttempt,
-    submitQuiz: service.submitQuiz,
-  };
-  const calls = [];
-  service.getQuizByModule = async (...args) => { calls.push(['module', ...args]); return {}; };
-  service.getQuizByModuleForViewer = async (...args) => { calls.push(['viewer', ...args]); return {}; };
-  service.getQuiz = async (...args) => { calls.push(['detail', ...args]); return {}; };
-  service.startQuizAttempt = async (input) => { calls.push(['start', input]); return {}; };
-  service.submitQuiz = async (input) => { calls.push(['submit', input]); return {}; };
-  const invoke = (handler, req) => new Promise((resolve, reject) => {
-    const res = {
-      status() { return this; },
-      json(body) { resolve(body); return this; },
-    };
-    handler(req, res, reject);
-  });
-  try {
-    await invoke(controller.getQuizByModule, {
-      params: { moduleId: '4' }, query: { cycle_id: '2' }, user: { id: 8, role: 'mentee' },
-    });
-    await invoke(controller.getQuizByModuleForViewer, {
-      params: { moduleId: '4' }, query: { cycleId: '2' }, user: { id: 8, role: 'mentee' },
-    });
-    await invoke(controller.getQuiz, {
-      params: { quizId: '7' }, query: { cycleId: '2' }, user: { id: 8, role: 'mentee' },
-    });
-    await invoke(controller.startQuizAttempt, {
-      params: { quizId: '7' }, query: { cycleId: '2' }, user: { id: 8, role: 'mentee' },
-    });
-    await invoke(controller.submitQuiz, {
-      params: { quizId: '7' }, query: { cycleId: '2' }, user: { id: 8, role: 'mentee' },
-      learningInput: { answers: [{ questionId: 1, selectedOptionId: 2 }] },
-    });
-    assert.deepEqual(calls.map((call) => call[0]), ['module', 'viewer', 'detail', 'start', 'submit']);
-    assert.equal(calls[0][3], 2);
-    assert.equal(calls[1][3], 2);
-    assert.equal(calls[2][3], 2);
-    assert.equal(calls[3][1].cycleId, 2);
-    assert.equal(calls[4][1].cycleId, 2);
-  } finally {
-    Object.assign(service, originals);
-  }
-});
-
 test('learning routes expose the required aliases and omit the undefined hint endpoint', () => {
   const router = require('../../src/routes/learning.routes');
   const registered = router.stack
@@ -772,24 +653,16 @@ test('learning routes expose the required aliases and omit the undefined hint en
     'PATCH /modules/:id',
     'DELETE /modules/:id',
     'GET /my/modules/:moduleId',
-    'GET /quizzes/:quizId/answer-key',
-    'POST /modules/:moduleId/quizzes',
-    'PATCH /quizzes/:quizId',
     'GET /my/modules/:moduleId/progress',
     'GET /my/modules/:moduleId/resources/progress',
     'POST /my/modules/:moduleId/confirm-completion',
     'POST /modules/:moduleId/resources/:resourceId/assignments',
     'GET /my/resources/:resourceId/content',
     'POST /my/resources/:resourceId/complete',
-    'GET /modules/:moduleId/quiz',
-    'GET /quizzes/:quizId/results',
-    'GET /quizzes/:quizId/attempts',
-    'POST /quizzes/:quizId/questions',
-    'PUT /quizzes/:quizId/questions/:questionId',
-    'POST /questions/:questionId/options',
-    'PUT /questions/:questionId/options/:optionId',
   ];
   for (const route of expected) assert.ok(registered.includes(route), `${route} should be registered`);
+  assert.equal(registered.some((route) => /quiz|answer-key-applications/i.test(route)), false);
+  assert.ok(registered.some((route) => route.includes('/modules/:moduleId/mentees/:menteeId/access')));
   const retiredRoutes = [
     'GET /modules/:moduleId/contents',
     'POST /modules/:moduleId/contents',
@@ -813,133 +686,8 @@ test('learning routes expose the required aliases and omit the undefined hint en
   assert.ok(!registered.some((route) => route.includes('/hint')));
 });
 
-test('only Super Admin manages quizzes and mentors can view questions with normal module access', async () => {
-  const originals = {
-    getQuizById: repository.getQuizById,
-    getModuleById: repository.getModuleById,
-    isModuleInFacilityScope: repository.isModuleInFacilityScope,
-    listQuizQuestions: repository.listQuizQuestions,
-    hasActiveMentorAssignment: repository.hasActiveMentorAssignment,
-  };
-  const quiz = {
-    id: 4,
-    module_id: 3,
-    status: 'published',
-    is_published: true,
-    is_authorized: true,
-    questions: [],
-  };
-  repository.getQuizById = async () => quiz;
-  repository.getModuleById = async () => ({ id: 3, status: 'published', is_published: true, is_authorized: true });
-  repository.isModuleInFacilityScope = async () => true;
-  repository.listQuizQuestions = async () => [{ id: 9, prompt: 'First priority?' }];
-  repository.hasActiveMentorAssignment = async () => true;
-  try {
-    const questions = await service.listQuizQuestions(4, { id: 7, role: 'facility_admin', facility_id: 1 });
-    assert.equal(questions[0].id, 9);
-    await service.listQuizQuestions(4, { id: 8, role: 'mentor' });
-    await assert.rejects(
-      service.createQuiz({ moduleId: 3, title: 'Check', actor: { id: 1, role: 'facility_admin', facility_id: 1 } }),
-      { statusCode: 403 }
-    );
-    repository.hasActiveMentorAssignment = async () => false;
-    await assert.rejects(
-      service.listQuizQuestions(4, { id: 8, role: 'mentor' }),
-      { statusCode: 403 }
-    );
-  } finally {
-    Object.assign(repository, originals);
-  }
-});
-
-test('quiz create can include existing A-D choices without changing option storage', () => {
-  const quiz = validator.parseQuiz({
-    title: 'Check',
-    assessmentStage: 'PRETEST',
-    questions: [{
-      prompt: 'First priority?',
-      choices: { A: 'Wait', B: 'Assess', C: 'Discharge', D: 'Delay' },
-      correctAnswer: 'B',
-    }],
-  });
-  assert.equal(quiz.questions[0].options.length, 4);
-  assert.deepEqual(quiz.questions[0].options.map((option) => option.orderNumber), [0, 1, 2, 3]);
-  assert.equal(quiz.questions[0].options[1].isCorrect, true);
-  assert.equal(quiz.assessmentStage, 'PRETEST');
-  assert.equal(validator.parseOption({ text: 'Assess', label: 'B', isCorrect: true }).orderNumber, 1);
-  assert.equal(validator.parseQuiz({ title: 'Empty quiz', assessmentStage: 'POST_TEST' }).questions, undefined);
-  assert.throws(() => validator.parseQuiz({ title: 'No stage' }), { statusCode: 400 });
-  assert.throws(() => validator.parseQuiz({ title: 'Bad stage', assessmentStage: 'FINAL' }), { statusCode: 400 });
-});
-
-test('manual quiz creation validates and persists PRETEST or POST_TEST stage', async () => {
-  const originals = {
-    getModuleById: repository.getModuleById,
-    createQuiz: repository.createQuiz,
-  };
-  const created = [];
-  repository.getModuleById = async (id) => ({ id });
-  repository.createQuiz = async (_moduleId, payload) => {
-    created.push(payload);
-    return payload;
-  };
-  try {
-    for (const assessmentStage of ['PRETEST', 'POST_TEST']) {
-      const quiz = await service.createQuiz({
-        moduleId: 3,
-        title: 'Assessment',
-        assessmentStage,
-        actor: { id: 1, role: 'admin' },
-      });
-      assert.equal(quiz.assessmentStage, assessmentStage);
-    }
-    await assert.rejects(service.createQuiz({
-      moduleId: 3,
-      title: 'Missing stage',
-      actor: { id: 1, role: 'admin' },
-    }), { statusCode: 400 });
-    await assert.rejects(service.createQuiz({
-      moduleId: 3,
-      title: 'Invalid stage',
-      assessmentStage: 'FINAL',
-      actor: { id: 1, role: 'admin' },
-    }), { statusCode: 400 });
-    assert.deepEqual(created.map((quiz) => quiz.assessmentStage), ['PRETEST', 'POST_TEST']);
-  } finally {
-    Object.assign(repository, originals);
-  }
-});
-
-test('module and quiz validators preserve false booleans and reject malformed answer IDs', () => {
-  assert.equal(validator.parseModule({ title: 'Intro', isPublished: 'false' }).isPublished, false);
-  assert.equal(validator.parseModule({ title: 'Intro', isAuthorized: 'false' }).isAuthorized, false);
-  assert.equal(validator.parseQuiz({ title: 'Check', assessmentStage: 'PRETEST', isPublished: true, isAuthorized: false }).isAuthorized, false);
-  assert.deepEqual(validator.parseMentorId({ mentorId: '12' }), { mentorId: 12 });
-  assert.throws(() => validator.parseMentorId({ mentorId: 'bad' }), { statusCode: 400 });
-  assert.throws(() => validator.parseQuizSubmission({ answers: [{ questionId: 2, selectedOptionId: 'bad' }] }), { statusCode: 400 });
-});
-
-test('ordinary quiz reads omit answer explanations while privileged reads retain them', async () => {
-  const originalFindByPk = models.Quiz.findByPk;
-  const calls = [];
-  models.Quiz.findByPk = async (_id, options) => {
-    calls.push(options);
-    return null;
-  };
-  try {
-    await repository.getQuizById(3);
-    await repository.getQuizById(3, { includeCorrectAnswers: true });
-    const attributes = calls.map((call) => call.include[0].attributes);
-    assert.equal(attributes[0].includes('explanation'), false);
-    assert.equal(attributes[1].includes('explanation'), true);
-  } finally {
-    models.Quiz.findByPk = originalFindByPk;
-  }
-});
-
 test('learning publication patches change only the fields explicitly supplied', () => {
   assert.deepEqual(validator.parseModulePatch({ isAuthorized: true }), { isAuthorized: true });
-  assert.deepEqual(validator.parseQuizPatch({ isAuthorized: true }), { isAuthorized: true });
   assert.throws(() => validator.parseModulePatch({}), { statusCode: 400 });
 });
 
@@ -1025,67 +773,14 @@ test('learning material structure migration preserves legacy content and enforce
   }
 });
 
-test('quiz stage migration adds optional, constrained stages to quizzes and import drafts', async () => {
-  const { Sequelize, DataTypes } = require('sequelize');
-  const migration = require('../../src/database/migrations/20261106000000-add-assessment-stage-to-quizzes-and-import-drafts');
-  const sequelize = new Sequelize({ dialect: 'sqlite', storage: ':memory:', logging: false });
-  const queryInterface = sequelize.getQueryInterface();
-  try {
-    for (const table of ['quizzes', 'quiz_import_drafts']) {
-      await queryInterface.createTable(table, {
-        id: { type: DataTypes.INTEGER, primaryKey: true, autoIncrement: true },
-      });
-    }
-    await migration.up(queryInterface, DataTypes);
-    for (const table of ['quizzes', 'quiz_import_drafts']) {
-      const columns = await queryInterface.describeTable(table);
-      assert.ok(columns.assessment_stage);
-    }
-    await queryInterface.bulkInsert('quizzes', [
-      { assessment_stage: 'PRETEST' },
-      { assessment_stage: 'POST_TEST' },
-      {},
-    ]);
-    await assert.rejects(queryInterface.bulkInsert('quiz_import_drafts', [{ assessment_stage: 'FINAL' }]));
-  } finally {
-    await sequelize.close();
-  }
-});
-
-test('quiz remains locked until every required item is completed and confirmed', async () => {
-  const originals = {
-    getQuizById: repository.getQuizById,
-    getModuleById: repository.getModuleById,
-    getModuleProgress: repository.getModuleProgress,
-  };
-  const originalGetResourceProgress = resourceProgressService.getProgress;
-  repository.getQuizById = async () => ({ id: 7, module_id: 3, is_published: true, is_authorized: true });
-  repository.getModuleById = async () => ({ id: 3, status: 'published', is_published: true, is_authorized: true });
-  repository.getModuleProgress = async () => ({ status: 'in_progress' });
-  resourceProgressService.getProgress = async () => ({
-    cycleId: 2,
-    status: 'in_progress',
-    totalRequiredResources: 2,
-    incompleteRequiredResources: 1,
-    completionPercentage: 50,
-  });
-  try {
-    await assert.rejects(
-      service.getQuiz(7, 8, 2),
-      { statusCode: 409 }
-    );
-  } finally {
-    Object.assign(repository, originals);
-    resourceProgressService.getProgress = originalGetResourceProgress;
-  }
-});
-
 test('learning completion confirmation rejects modules with unfinished required content', async () => {
   const originals = {
     getModuleById: repository.getModuleById,
+		hasActiveResourceAssignmentForMenteeModule: repository.hasActiveResourceAssignmentForMenteeModule,
     confirmProgress: resourceProgressService.confirmProgress,
   };
   repository.getModuleById = async (id) => ({ id, status: 'published', is_published: true, is_authorized: true });
+	repository.hasActiveResourceAssignmentForMenteeModule = async () => true;
   resourceProgressService.confirmProgress = async () => { throw { statusCode: 409 }; };
   try {
     await assert.rejects(
@@ -1094,342 +789,9 @@ test('learning completion confirmation rejects modules with unfinished required 
     );
   } finally {
     repository.getModuleById = originals.getModuleById;
+		repository.hasActiveResourceAssignmentForMenteeModule = originals.hasActiveResourceAssignmentForMenteeModule;
     resourceProgressService.confirmProgress = originals.confirmProgress;
   }
-});
-
-test('learning quiz persistence stores multi-select answers once per question and isolates attempts', async () => {
-  await models.sequelize.sync({ force: true });
-  const admin = await models.User.create({ full_name: 'Learning Admin', email: 'learning-admin@example.test', role: 'admin', status: 'active' });
-  const mentor = await models.User.create({ full_name: 'Learning Mentor', email: 'learning-mentor@example.test', role: 'mentor', status: 'active' });
-  const mentee = await models.User.create({ full_name: 'Mentee', email: 'mentee-learning@example.test', role: 'mentee', status: 'active' });
-  const otherMentee = await models.User.create({ full_name: 'Other Mentee', email: 'other-learning@example.test', role: 'mentee', status: 'active' });
-  const thematicArea = await models.ThematicArea.create({ id: 1, code: 'QUIZ', name: 'Quiz access' });
-  const moduleRecord = await models.LearningModule.create({
-    title: 'Learning integration test',
-    thematic_area_id: thematicArea.id,
-    status: 'published',
-    is_published: true,
-    is_authorized: true,
-  });
-  await models.LearningModuleMentorAccess.create({
-    module_id: moduleRecord.id,
-    mentor_id: mentor.id,
-    granted_by: admin.id,
-    granted_at: new Date(),
-  });
-  await models.Assignment.create({
-    mentor_id: mentor.id,
-    mentee_id: mentee.id,
-    thematic_area_id: thematicArea.id,
-    status: 'active',
-  });
-  const cycle = await models.MentorshipCycle.create({ id: 1, name: 'Progress cycle', status: 'active' });
-  const secondCycle = await models.MentorshipCycle.create({ id: 2, name: 'Second progress cycle', status: 'active' });
-  const facility = await models.Facility.create({ id: 1, name: 'Progress facility', type: 'Hospital' });
-  const secondFacility = await models.Facility.create({ id: 2, name: 'Second progress facility', type: 'Hospital' });
-  await models.CycleFacility.create({ cycle_id: cycle.id, facility_id: facility.id });
-  await models.CycleFacility.create({ cycle_id: secondCycle.id, facility_id: secondFacility.id });
-  await models.CycleThematicArea.create({ cycle_id: cycle.id, thematic_area_id: thematicArea.id });
-  await models.CycleThematicArea.create({ cycle_id: secondCycle.id, thematic_area_id: thematicArea.id });
-  await models.Assignment.create({
-    mentor_id: mentor.id,
-    mentee_id: mentee.id,
-    facility_id: facility.id,
-    cycle_id: cycle.id,
-    thematic_area_id: thematicArea.id,
-    status: 'active',
-    assigned_at: new Date(),
-  });
-  await models.Assignment.create({
-    mentor_id: mentor.id,
-    mentee_id: mentee.id,
-    facility_id: secondFacility.id,
-    cycle_id: secondCycle.id,
-    thematic_area_id: thematicArea.id,
-    status: 'active',
-    assigned_at: new Date(),
-  });
-  await models.LearningModuleProgress.create({
-    mentee_id: otherMentee.id,
-    module_id: moduleRecord.id,
-    assigned_by: admin.id,
-    assigned_at: new Date(),
-    status: 'not_started',
-  });
-  assert.equal(await repository.getModuleProgress({ menteeId: otherMentee.id, moduleId: moduleRecord.id }), null);
-  assert.equal((await repository.listProgressForMentee(otherMentee.id)).length, 0);
-  const requiredResource = await models.Resource.create({
-    title: 'Required quiz preparation',
-    type: 'pdf',
-    thematic_area_id: thematicArea.id,
-    module_id: moduleRecord.id,
-    is_required: true,
-  });
-  const secondRequiredResource = await models.Resource.create({
-    title: 'Second required quiz preparation',
-    type: 'pdf',
-    thematic_area_id: thematicArea.id,
-    module_id: moduleRecord.id,
-    is_required: true,
-  });
-  await models.Resource.bulkCreate([
-    {
-      title: 'Optional quiz preparation',
-      type: 'pdf',
-      thematic_area_id: thematicArea.id,
-      module_id: moduleRecord.id,
-      is_required: false,
-    },
-    {
-      title: 'Facilitator-only quiz guide',
-      type: 'pdf',
-      thematic_area_id: thematicArea.id,
-      module_id: moduleRecord.id,
-      category: LearningMaterialCategory.FACILITATOR_GUIDE,
-      is_required: true,
-    },
-    {
-      title: 'Quiz answer key',
-      type: 'pdf',
-      thematic_area_id: thematicArea.id,
-      module_id: moduleRecord.id,
-      category: LearningMaterialCategory.ANSWER_KEY,
-      is_required: true,
-    },
-  ]);
-  await models.ResourceAssignment.create({
-    resource_id: requiredResource.id,
-    mentor_id: mentor.id,
-    mentee_id: mentee.id,
-    facility_id: facility.id,
-    module_id: moduleRecord.id,
-    cycle_id: cycle.id,
-    thematic_area_id: thematicArea.id,
-    assignment_status: 'active',
-    assigned_by: mentor.id,
-    assigned_at: new Date(),
-    completed_at: new Date(),
-  });
-  const quiz = await models.Quiz.create({
-    module_id: moduleRecord.id,
-    title: 'Knowledge check',
-    pass_score: 1,
-    attempt_limit: 2,
-    is_published: true,
-    is_authorized: true,
-  });
-  const question = await models.QuizQuestion.create({
-    quiz_id: quiz.id,
-    prompt: 'Select both correct options',
-    question_type: 'multiple_choice',
-    points: 1,
-  });
-  const otherQuestion = await models.QuizQuestion.create({
-    quiz_id: quiz.id,
-    prompt: 'A different question',
-    points: 1,
-  });
-  const correctOne = await models.QuizQuestionOption.create({ question_id: question.id, text: 'Correct one', is_correct: true });
-  const correctTwo = await models.QuizQuestionOption.create({ question_id: question.id, text: 'Correct two', is_correct: true });
-  const wrongOption = await models.QuizQuestionOption.create({ question_id: question.id, text: 'Incorrect', is_correct: false });
-  const unrelatedOption = await models.QuizQuestionOption.create({ question_id: otherQuestion.id, text: 'Unrelated', is_correct: true });
-
-  await models.LearningModuleProgress.create({
-    mentee_id: mentee.id,
-    module_id: moduleRecord.id,
-    assigned_by: mentor.id,
-    assigned_at: new Date(),
-    status: 'not_started',
-  });
-  await repository.assignModuleToMentee({
-    menteeId: mentee.id,
-    moduleId: moduleRecord.id,
-    mentorId: mentor.id,
-    cycleId: cycle.id,
-  });
-  await repository.assignModuleToMentee({
-    menteeId: mentee.id,
-    moduleId: moduleRecord.id,
-    mentorId: mentor.id,
-    cycleId: secondCycle.id,
-  });
-  await assert.rejects(
-    service.confirmModuleCompletion({ menteeId: mentee.id, moduleId: moduleRecord.id, cycleId: cycle.id }),
-    { statusCode: 409, code: 'CONFLICT' }
-  );
-  await models.ResourceAssignment.create({
-    resource_id: secondRequiredResource.id,
-    mentor_id: mentor.id,
-    mentee_id: mentee.id,
-    facility_id: facility.id,
-    module_id: moduleRecord.id,
-    cycle_id: cycle.id,
-    thematic_area_id: thematicArea.id,
-    assignment_status: 'completed',
-    assigned_by: mentor.id,
-    assigned_at: new Date(),
-    completed_at: new Date(),
-  });
-  for (const resource of [requiredResource, secondRequiredResource]) {
-    await models.ResourceAssignment.create({
-      resource_id: resource.id,
-      mentor_id: mentor.id,
-      mentee_id: mentee.id,
-      facility_id: secondFacility.id,
-      module_id: moduleRecord.id,
-      cycle_id: secondCycle.id,
-      thematic_area_id: thematicArea.id,
-      assignment_status: 'completed',
-      assigned_by: mentor.id,
-      assigned_at: new Date(),
-      completed_at: new Date(),
-    });
-  }
-  await service.confirmModuleCompletion({ menteeId: mentee.id, moduleId: moduleRecord.id, cycleId: cycle.id });
-  const cycleProgress = await models.LearningModuleProgress.findOne({
-    where: { mentee_id: mentee.id, module_id: moduleRecord.id, cycle_id: cycle.id },
-  });
-  assert.equal(cycleProgress.status, 'completed');
-  const completedResourceProgress = await resourceProgressService.getProgress({
-    menteeId: mentee.id,
-    module: moduleRecord,
-    cycleId: cycle.id,
-  });
-  assert.equal(completedResourceProgress.totalRequiredResources, 2);
-  assert.equal(completedResourceProgress.completionPercentage, 100);
-  assert.equal(completedResourceProgress.status, 'completed');
-  const unconfirmedCycleProgress = await resourceProgressService.getProgress({
-    menteeId: mentee.id,
-    module: moduleRecord,
-    cycleId: secondCycle.id,
-  });
-  assert.equal(unconfirmedCycleProgress.totalRequiredResources, 2);
-  assert.equal(unconfirmedCycleProgress.completionPercentage, 100);
-  assert.notEqual(unconfirmedCycleProgress.status, 'completed');
-  assert.equal(await models.LearningModuleProgress.count({
-    where: { mentee_id: otherMentee.id, module_id: moduleRecord.id, cycle_id: cycle.id },
-  }), 0);
-
-  const emptyModule = await models.LearningModule.create({
-    title: 'Module without required Resources',
-    thematic_area_id: thematicArea.id,
-    status: 'published',
-    is_published: true,
-    is_authorized: true,
-  });
-  await assert.rejects(
-    service.confirmModuleCompletion({ menteeId: mentee.id, moduleId: emptyModule.id, cycleId: cycle.id }),
-    { statusCode: 409, code: 'CONFLICT' }
-  );
-  await models.LearningModuleProgress.update(
-    { status: 'access_revoked' },
-    { where: { mentee_id: mentee.id, module_id: moduleRecord.id, cycle_id: null } }
-  );
-  assert.equal((await repository.getModuleProgress({ menteeId: mentee.id, moduleId: moduleRecord.id, cycleId: cycle.id })).status, 'completed');
-  assert.equal(await models.LearningModuleProgress.count({
-    where: { mentee_id: mentee.id, module_id: moduleRecord.id, cycle_id: null },
-  }), 1);
-  await models.LearningModuleProgress.update(
-    { assigned_by: mentor.id, status: 'completed' },
-    { where: { mentee_id: mentee.id, module_id: moduleRecord.id, cycle_id: null } }
-  );
-  const legacyProgress = await models.LearningModuleProgress.findOne({
-    where: { mentee_id: mentee.id, module_id: moduleRecord.id, cycle_id: null },
-  });
-  assert.equal(legacyProgress.assigned_by, mentor.id);
-  assert.equal((await repository.getModuleProgress({ menteeId: mentee.id, moduleId: moduleRecord.id, cycleId: cycle.id })).assigned_by, mentor.id);
-  const learnerQuiz = await service.getQuiz(quiz.id, mentee.id, cycle.id);
-  const learnerOption = learnerQuiz.questions[0].options[0].get
-    ? learnerQuiz.questions[0].options[0].get({ plain: true })
-    : learnerQuiz.questions[0].options[0];
-  assert.equal(Object.hasOwn(learnerOption, 'is_correct'), false);
-  await assert.rejects(service.getQuizAnswerKey({
-    quizId: quiz.id,
-    actor: { id: mentee.id, role: 'mentee' },
-  }), { statusCode: 403 });
-  assert.equal((await service.getQuizByModule(moduleRecord.id, mentee.id, cycle.id)).id, quiz.id);
-  await assert.rejects(service.getQuizByModule(moduleRecord.id, mentee.id, secondCycle.id), {
-    statusCode: 409,
-    code: 'CONFLICT',
-  });
-  await assert.rejects(service.getQuizByModule(moduleRecord.id, mentee.id), {
-    statusCode: 400,
-    code: 'AMBIGUOUS_CYCLE_CONTEXT',
-  });
-  await assert.rejects(service.getQuiz(quiz.id, mentee.id), {
-    statusCode: 400,
-    code: 'AMBIGUOUS_CYCLE_CONTEXT',
-  });
-  await assert.rejects(service.getQuiz(quiz.id, otherMentee.id, cycle.id), { statusCode: 403 });
-  await assert.rejects(service.startQuizAttempt({
-    quizId: quiz.id,
-    menteeId: otherMentee.id,
-    cycleId: cycle.id,
-  }), { statusCode: 403 });
-  await assert.rejects(service.submitQuiz({
-    quizId: quiz.id,
-    menteeId: otherMentee.id,
-    cycleId: cycle.id,
-    answers: [{ questionId: question.id, selectedOptionId: wrongOption.id }],
-  }), { statusCode: 403 });
-  await assert.rejects(service.startQuizAttempt({ quizId: quiz.id, menteeId: mentee.id }), {
-    statusCode: 400,
-    code: 'AMBIGUOUS_CYCLE_CONTEXT',
-  });
-  await assert.rejects(service.startQuizAttempt({
-    quizId: quiz.id,
-    menteeId: mentee.id,
-    cycleId: secondCycle.id,
-  }), { statusCode: 409, code: 'CONFLICT' });
-  assert.equal(await models.QuizAttempt.count({ where: { quiz_id: quiz.id, mentee_id: mentee.id } }), 0);
-
-  await service.startQuizAttempt({ quizId: quiz.id, menteeId: mentee.id, cycleId: cycle.id });
-  await assert.rejects(service.submitQuiz({
-    quizId: quiz.id,
-    menteeId: mentee.id,
-    cycleId: secondCycle.id,
-    answers: [{ questionId: question.id, selectedOptionId: wrongOption.id }],
-  }), { statusCode: 409, code: 'CONFLICT' });
-  await assert.rejects(service.submitQuiz({
-    quizId: quiz.id,
-    menteeId: mentee.id,
-    answers: [{ questionId: question.id, selectedOptionId: wrongOption.id }],
-  }), { statusCode: 400, code: 'AMBIGUOUS_CYCLE_CONTEXT' });
-  await assert.rejects(service.submitQuiz({
-    quizId: quiz.id,
-    menteeId: mentee.id,
-    cycleId: cycle.id,
-    answers: [{ questionId: question.id, selectedOptionIds: [correctOne.id, unrelatedOption.id] }],
-  }), { statusCode: 400 });
-
-  const firstResult = await service.submitQuiz({
-    quizId: quiz.id,
-    menteeId: mentee.id,
-    cycleId: cycle.id,
-    answers: [{ questionId: question.id, selectedOptionIds: [correctOne.id, correctTwo.id] }],
-  });
-  assert.equal(firstResult.passed, true);
-  assert.equal(await models.QuizAttemptAnswer.count({ where: { attempt_id: firstResult.id } }), 2);
-  const firstQuestionAnswer = await models.QuizAttemptAnswer.findOne({ where: { attempt_id: firstResult.id, question_id: question.id } });
-  assert.equal(await models.QuizAttemptAnswerOption.count({ where: { answer_id: firstQuestionAnswer.id } }), 2);
-
-  await service.startQuizAttempt({ quizId: quiz.id, menteeId: mentee.id, cycleId: cycle.id });
-  const secondResult = await service.submitQuiz({
-    quizId: quiz.id,
-    menteeId: mentee.id,
-    cycleId: cycle.id,
-    answers: [{ questionId: question.id, selectedOptionId: wrongOption.id }],
-  });
-  assert.notEqual(secondResult.id, firstResult.id);
-  assert.equal((await models.QuizAttempt.findByPk(firstResult.id)).score, 1);
-  assert.equal((await service.listQuizAttempts({ quizId: quiz.id, menteeId: mentee.id })).length, 2);
-  assert.equal((await service.listQuizAttempts({ quizId: quiz.id, menteeId: otherMentee.id })).length, 0);
-  await assert.rejects(service.startQuizAttempt({ quizId: quiz.id, menteeId: mentee.id, cycleId: cycle.id }), {
-    statusCode: 409,
-    code: 'CONFLICT',
-  });
-  assert.equal((await repository.getModuleProgress({ menteeId: mentee.id, moduleId: moduleRecord.id }))?.module_id, moduleRecord.id);
 });
 
 test('additive Learning migration creates missing progress and selected-option schema in memory', async () => {

@@ -5,6 +5,7 @@ module.exports = (sequelize, DataTypes) => sequelize.define('ResourceAssignment'
 	mentee_id: { type: DataTypes.INTEGER, allowNull: false },
 	facility_id: { type: DataTypes.INTEGER, allowNull: true },
 	module_id: { type: DataTypes.INTEGER, allowNull: true },
+	module_access_progress_id: { type: DataTypes.INTEGER, allowNull: true },
 	cycle_id: { type: DataTypes.INTEGER, allowNull: true },
 	thematic_area_id: { type: DataTypes.INTEGER, allowNull: true },
 	assignment_status: {

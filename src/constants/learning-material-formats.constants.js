@@ -6,8 +6,6 @@ const MATERIAL_FORMATS_BY_CATEGORY = Object.freeze({
 	[LearningMaterialCategory.PARTICIPANT_MANUAL]: Object.freeze([...formats]),
 	[LearningMaterialCategory.POWERPOINT_PRESENTATION]: Object.freeze([...formats]),
 	[LearningMaterialCategory.FACILITATOR_GUIDE]: Object.freeze([...formats]),
-	[LearningMaterialCategory.EXAMINATION]: Object.freeze([LearningMaterialFormat.PDF]),
-	[LearningMaterialCategory.ANSWER_KEY]: Object.freeze([LearningMaterialFormat.PDF]),
 });
 
 const isMaterialFormatCompatible = (category, format) => (

@@ -2,7 +2,7 @@ openapi: 3.0.0
 info:
   title: CBCM Examination Management System API
   version: 1.0.0
-  description: CSV-based examination import API for the CBCM examination system.
+  description: One Exam belongs to a thematic area and mentorship cycle; PRE_TEST and POST_TEST are independently versioned question sets under that shared Exam.
 servers:
   - url: http://localhost:5000
     description: Local development server
@@ -16,7 +16,7 @@ paths:
     get:
       tags: [Exams]
       summary: Retrieve the authenticated mentee's examination questions
-      description: Returns the one published and authorized PRE_TEST or POST_TEST examination matching the requested cycle and thematic area. The mentee must have an active assignment in the same facility, cycle, and thematic area. Correct-answer information is never returned.
+      description: Returns the latest published and authorized question set for the requested stage from the single Exam matching the cycle and thematic area. Both stages use the same parent Exam ID but may contain different questions. Correct-answer information is never returned.
       operationId: getExamQuestions
       parameters:
         - name: stage
@@ -56,17 +56,11 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
-        '409':
-          description: More than one published examination version matches the scope.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
   /api/v1/exams/import:
     post:
       tags: [Exams]
       summary: Import an examination from CSV
-      description: Creates an unpublished examination with four-option multiple-choice questions. Only Super Admin users may import examinations. PRE_TEST records baseline knowledge and POST_TEST records the post-training stage.
+      description: Finds or creates the single parent Exam for a thematic-area/cycle scope, then creates a new version of the requested PRE_TEST or POST_TEST question set. The stages have independent questions and imports never overwrite the other stage. Only Super Admin users may import examinations.
       operationId: importExamFromCsv
       requestBody:
         required: true
@@ -92,7 +86,182 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '409':
           $ref: '#/components/responses/Conflict'
+  /api/v1/exams/{examId}/{stage}/answer-key:
+    get:
+      tags: [Exams]
+      summary: View the stage-specific Exam Answer Key
+      description: Admins, facility admins in scope, and mentors with an active assignment matching this Exam cycle and thematic area may view the key. Mentees are denied. Answers remain associated with the corresponding PRE_TEST or POST_TEST question set.
+      parameters:
+        - name: examId
+          in: path
+          required: true
+          schema: { type: integer, minimum: 1 }
+        - name: stage
+          in: path
+          required: true
+          schema: { type: string, enum: [PRE_TEST, POST_TEST] }
+      responses:
+        '200':
+          description: Stage question set and correct answers.
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Exam stage question set not found.
+    put:
+      tags: [Exams]
+      summary: Replace correct answers for a stage question set
+      description: Provide exactly one correct option belonging to each question in the selected PRE_TEST or POST_TEST set. The operation is transactional.
+      parameters:
+        - name: examId
+          in: path
+          required: true
+          schema: { type: integer, minimum: 1 }
+        - name: stage
+          in: path
+          required: true
+          schema: { type: string, enum: [PRE_TEST, POST_TEST] }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [answers]
+              properties:
+                answers:
+                  type: array
+                  items:
+                    type: object
+                    required: [questionId, correctOptionId]
+                    properties:
+                      questionId: { type: integer }
+                      correctOptionId: { type: integer }
+      responses:
+        '200':
+          description: Updated stage-specific Answer Key.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Exam stage question set not found.
+  /api/v1/exams/{examId}/submit:
+    post:
+      tags: [Exams]
+      summary: Submit an examination stage
+      description: Submits the authenticated mentee's answers for PRE_TEST or POST_TEST. Each stage may be submitted only once. The server calculates the score from stored question marks and answer keys; no ExamAttempt is created.
+      operationId: submitExam
+      parameters:
+        - $ref: '#/components/parameters/ExamId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ExamSubmissionRequest'
+            example:
+              stage: PRE_TEST
+              answers:
+                - { questionId: 101, optionId: 1001 }
+                - { questionId: 102, optionId: 1004 }
+      responses:
+        '201':
+          description: Examination stage submitted and scored.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExamSubmissionResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Examination was not found, published, or authorized.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: The authenticated mentee has already submitted this stage.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/exams/{examId}/my-results:
+    get:
+      tags: [Exams]
+      summary: Retrieve the authenticated mentee's examination results
+      description: Returns separate PRE_TEST and POST_TEST scores for the authenticated mentee. Correct answers and per-question correctness are never returned.
+      operationId: getMyExamResults
+      parameters:
+        - $ref: '#/components/parameters/ExamId'
+      responses:
+        '200':
+          description: The mentee's available examination results.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MyExamResultsResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Examination or eligible assignment was not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/exams/{examId}:
+    delete:
+      tags: [Exams]
+      summary: Delete an examination
+      description: Super Admin only. Deletes the Exam and its stage question sets, questions, options, and Answer Keys when it has no submission history. Exams with submissions, legacy attempts, or results are retained to protect assessment records.
+      operationId: deleteExam
+      parameters:
+        - name: examId
+          in: path
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+      responses:
+        '200':
+          description: Examination deleted successfully.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, data]
+                properties:
+                  success: { type: boolean, example: true }
+                  data:
+                    type: object
+                    required: [examId, deleted]
+                    properties:
+                      examId: { type: integer, example: 12 }
+                      deleted: { type: boolean, example: true }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: Exam has submission history or dependent records and cannot be deleted.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
 components:
+  parameters:
+    ExamId:
+      name: examId
+      in: path
+      required: true
+      schema:
+        type: integer
+        minimum: 1
+      example: 12
   securitySchemes:
     bearerAuth:
       type: http
@@ -105,7 +274,7 @@ components:
       properties:
         title:
           type: string
-          example: Family Planning Post-Test
+          example: Family Planning Knowledge Exam
         description:
           type: string
           nullable: true
@@ -120,7 +289,7 @@ components:
           example: 1
         version:
           type: integer
-          default: 1
+          description: Optional stage question-set version. If omitted, the next version is assigned.
         file:
           type: string
           format: binary
@@ -135,21 +304,17 @@ components:
         data:
           type: object
           description: The created examination and import summary.
-          required: [id, title, stage, version, totalQuestions, totalMarks, isPublished, importSummary]
+          required: [id, title, questionSet, importSummary]
           properties:
             id:
               type: integer
               example: 12
             title:
               type: string
-              example: Family Planning Post-Test
+              example: Family Planning Knowledge Exam
             description:
               type: string
               nullable: true
-            stage:
-              type: string
-              enum: [PRE_TEST, POST_TEST]
-              example: POST_TEST
             thematicArea:
               type: object
               properties:
@@ -162,25 +327,18 @@ components:
                 id: { type: integer, example: 1 }
                 name: { type: string, example: 2026 Cycle }
                 status: { type: string, example: ACTIVE }
-            version:
-              type: integer
-              example: 1
-            totalQuestions:
-              type: integer
-              example: 20
-            totalMarks:
-              type: number
-              example: 20
-            isPublished:
-              type: boolean
-              example: false
-            isAuthorized:
-              type: boolean
-              example: false
-            createdAt:
-              type: string
-              format: date-time
-              nullable: true
+            questionSet:
+              type: object
+              required: [id, stage, version, totalQuestions, totalMarks, isPublished, isAuthorized]
+              properties:
+                id: { type: integer, example: 3 }
+                stage: { type: string, enum: [PRE_TEST, POST_TEST], example: POST_TEST }
+                version: { type: integer, example: 1 }
+                totalQuestions: { type: integer, example: 20 }
+                totalMarks: { type: number, example: 20 }
+                isPublished: { type: boolean, example: false }
+                isAuthorized: { type: boolean, example: false }
+                createdAt: { type: string, format: date-time, nullable: true }
             importSummary:
               type: object
               properties:
@@ -227,6 +385,58 @@ components:
                         id: { type: integer, example: 1001 }
                         label: { type: string, enum: [A, B, C, D], example: A }
                         text: { type: string, example: Implant }
+    ExamSubmissionRequest:
+      type: object
+      required: [stage, answers]
+      properties:
+        stage:
+          type: string
+          enum: [PRE_TEST, POST_TEST]
+        answers:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            required: [questionId, optionId]
+            properties:
+              questionId: { type: integer, minimum: 1, example: 101 }
+              optionId: { type: integer, minimum: 1, example: 1001 }
+    ExamSubmissionResponse:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, example: true }
+        data:
+          type: object
+          required: [examId, stage, earnedMarks, totalMarks, percentage, submittedAt]
+          properties:
+            examId: { type: integer, example: 12 }
+            stage: { type: string, enum: [PRE_TEST, POST_TEST], example: PRE_TEST }
+            earnedMarks: { type: number, example: 12 }
+            totalMarks: { type: number, example: 15 }
+            percentage: { type: number, example: 80 }
+            submittedAt: { type: string, format: date-time }
+    MyExamResultsResponse:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, example: true }
+        data:
+          type: object
+          required: [examId, results]
+          properties:
+            examId: { type: integer, example: 12 }
+            results:
+              type: array
+              items:
+                type: object
+                required: [stage, earnedMarks, totalMarks, percentage, submittedAt]
+                properties:
+                  stage: { type: string, enum: [PRE_TEST, POST_TEST], example: PRE_TEST }
+                  earnedMarks: { type: number, example: 12 }
+                  totalMarks: { type: number, example: 15 }
+                  percentage: { type: number, example: 80 }
+                  submittedAt: { type: string, format: date-time }
     ErrorResponse:
       type: object
       properties:

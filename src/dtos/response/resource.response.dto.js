@@ -7,7 +7,6 @@ function toResource(record) {
 	const thematicAreaId = value.thematic_area_id ?? value.thematicAreaId ?? null;
 	const moduleId = value.module_id ?? value.moduleId ?? null;
 	const fileId = value.file_id ?? value.fileId ?? null;
-	const examinationStage = value.examination_stage ?? value.examinationStage ?? null;
 	const isRequired = Boolean(value.is_required ?? value.isRequired ?? true);
 	const createdBy = value.created_by ?? value.createdBy ?? null;
 	const updatedBy = value.updated_by ?? value.updatedBy ?? null;
@@ -25,8 +24,6 @@ function toResource(record) {
 		fileId,
 		file_id: fileId,
 		category: value.category ?? null,
-		examinationStage,
-		examination_stage: examinationStage,
 		isRequired,
 		is_required: isRequired,
 		createdBy,

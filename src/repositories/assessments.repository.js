@@ -1,4 +1,5 @@
 // src/repositories/assessments.repository.js
+const { Op } = require('sequelize');
 const { Assessment, AssessmentCriteriaScore, AssessmentChecklistItem, AssessmentEvidence, User, Facility, MentorshipCycle, ThematicArea } = require('../models');
 
 async function findAll(options = {}) {
@@ -15,6 +16,18 @@ async function findOne(where, options = {}) {
 
 async function findMany(where, options = {}) {
 	return Assessment.findAll({ where, ...options });
+}
+
+async function findEligibleForExamResult({ menteeId, cycleId, thematicAreaId }, options = {}) {
+	return Assessment.findAll({
+		where: {
+			mentee_id: menteeId,
+			cycle_id: cycleId,
+			thematic_area_id: thematicAreaId,
+			status: { [Op.in]: ['draft', 'in_review'] },
+		},
+		...options,
+	});
 }
 
 async function create(data, options = {}) {
@@ -91,6 +104,7 @@ module.exports = {
 	findById,
 	findOne,
 	findMany,
+	findEligibleForExamResult,
 	create,
 	update,
 	destroy,

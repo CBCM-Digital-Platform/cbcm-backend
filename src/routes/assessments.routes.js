@@ -282,7 +282,7 @@ router.post('/:id/review', reviewAssessmentValidation, validateRequest, controll
  * /api/v1/assessments/{id}/pre-test-scores:
  *   post:
  *     summary: Set pre-test rubric scores (manual fallback)
- *     description: Sets or updates manually recorded pre-test rubric scores. This is a fallback for assessments without a mapped PRETEST quiz; when a pre-test quiz is configured, scores are derived from the completed quiz attempt and manual entry is rejected. Moves assessment to in_review status.
+ *     description: Sets or updates manually recorded pre-test rubric scores. Moves assessment to in_review status.
  *     tags: [Assessments]
  *     security:
  *       - bearerAuth: []
@@ -328,7 +328,7 @@ router.post('/:id/pre-test-scores', setPreTestScoresValidation, validateRequest,
  * /api/v1/assessments/{id}/post-test-score:
  *   post:
  *     summary: Set post-test score (manual fallback)
- *     description: Sets or updates the post-test score manually. This is a fallback for assessments without a mapped POST_TEST quiz; when a post-test quiz is configured, the score is derived from the completed quiz attempt and manual entry is rejected. post_test_score is evaluated against the active passing rule's post_test_threshold.
+ *     description: Sets or updates the post-test score manually. post_test_score is evaluated against the active passing rule's post_test_threshold.
  *     tags: [Assessments]
  *     security:
  *       - bearerAuth: []
@@ -498,78 +498,6 @@ router.post('/:id/practical-result', setPracticalResultValidation, validateReque
 
 /**
  * @openapi
- * /api/v1/assessments/{id}/sync-pre-test:
- *   post:
- *     summary: Synchronize pre-test score from quiz
- *     description: Synchronizes the pre-test result from the latest valid completed attempt within the configured attempt limit of the uniquely mapped, published, authorized PRETEST quiz for the assessment thematic area. Pre-test and post-test quizzes are distinguished by the quiz assessment_stage (PRETEST/POST_TEST); multiple mapped quizzes are rejected as ambiguous. Repeated synchronization is idempotent and replaces the prior quiz-derived pre-test result. System Admins, the assigned Mentor, and Facility Admins in the assessment facility may synchronize. In normal operation this happens automatically when the mentee completes the quiz.
- *     tags: [Assessments]
- *     security:
- *       - bearerAuth: []
- *     parameters:
- *       - in: path
- *         name: id
- *         required: true
- *         schema: { type: integer, minimum: 1 }
- *     responses:
- *       200:
- *         description: Pre-test synchronization result
- *         content:
- *           application/json:
- *             schema:
- *               $ref: '#/components/schemas/AssessmentQuizSyncResponse'
- *       400:
- *         description: Assessment cannot be updated in its current state
- *       401:
- *         description: Authentication required
- *       403:
- *         description: Authorization failed
- *       404:
- *         description: Assessment not found
- *       409:
- *         description: Multiple pre-test quizzes are mapped to this assessment scope
- *       422:
- *         description: No active passing rule is configured for this assessment scope
- */
-router.post('/:id/sync-pre-test', assessmentIdValidation, validateRequest, controller.syncPreTest);
-
-/**
- * @openapi
- * /api/v1/assessments/{id}/sync-post-test:
- *   post:
- *     summary: Synchronize post-test score from quiz
- *     description: Synchronizes the post-test result from the latest valid completed attempt within the configured attempt limit of the uniquely mapped, published, authorized POST_TEST quiz for the assessment thematic area. A completed post-test never overwrites the pre-test result. System Admins, the assigned Mentor, and Facility Admins in the assessment facility may synchronize. In normal operation this happens automatically when the mentee completes the quiz.
- *     tags: [Assessments]
- *     security:
- *       - bearerAuth: []
- *     parameters:
- *       - in: path
- *         name: id
- *         required: true
- *         schema: { type: integer, minimum: 1 }
- *     responses:
- *       200:
- *         description: Post-test synchronization result
- *         content:
- *           application/json:
- *             schema:
- *               $ref: '#/components/schemas/AssessmentQuizSyncResponse'
- *       400:
- *         description: Assessment cannot be updated in its current state
- *       401:
- *         description: Authentication required
- *       403:
- *         description: Authorization failed
- *       404:
- *         description: Assessment not found
- *       409:
- *         description: Multiple post-test quizzes are mapped to this assessment scope
- *       422:
- *         description: No active passing rule is configured for this assessment scope
- */
-router.post('/:id/sync-post-test', assessmentIdValidation, validateRequest, controller.syncPostTest);
-
-/**
- * @openapi
  * /api/v1/assessments/{id}/practical-checklist:
  *   get:
  *     summary: Get applicable practical checklists
@@ -660,7 +588,7 @@ router.post('/:id/practical-evaluation', practicalEvaluationValidation, validate
  * /api/v1/assessments/{id}/certificate-eligibility:
  *   get:
  *     summary: Get certificate eligibility
- *     description: Returns pre-test, post-test, and practical results compared against the applicable active passing rule configured by the Super Admin (pre_test_threshold, post_test_threshold, practical_threshold), plus prerequisite and finalized/reviewed lifecycle requirements. Pre-test is diagnostic/informational only (components.pre_test.informational=true, required_for_certificate=false) and never blocks eligibility; only the post-test score and the practical score are mandatory certificate requirements. Post-test and pre-test scores are derived from completed quiz attempts. If no applicable active passing rule exists, a 422 NO_ACTIVE_PASSING_RULE error is returned instead of falling back to hardcoded thresholds. Mentors may view their mentees' assessments, mentees their own, Facility Admins assessments in their facility, and System Admins within their permitted scope.
+ *     description: Returns pre-test, post-test, and practical results compared against the applicable active passing rule configured by the Super Admin (pre_test_threshold, post_test_threshold, practical_threshold), plus prerequisite and finalized/reviewed lifecycle requirements. Pre-test is diagnostic/informational only (components.pre_test.informational=true, required_for_certificate=false) and never blocks eligibility; only the post-test score and the practical score are mandatory certificate requirements. Exam POST_TEST results are synchronized to the assessment score fields. If no applicable active passing rule exists, a 422 NO_ACTIVE_PASSING_RULE error is returned instead of falling back to hardcoded thresholds. Mentors may view their mentees' assessments, mentees their own, Facility Admins assessments in their facility, and System Admins within their permitted scope.
  *     tags: [Assessments]
  *     security:
  *       - bearerAuth: []

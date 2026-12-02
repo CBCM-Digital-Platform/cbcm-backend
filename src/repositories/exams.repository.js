@@ -1,5 +1,5 @@
 const { Op } = require('sequelize');
-const { Exam, ExamQuestion, ExamOption, ThematicArea, MentorshipCycle, CycleThematicArea, CycleFacility, Assignment } = require('../models');
+const { Exam, ExamQuestionSet, ExamQuestion, ExamOption, ExamAnswerKey, ExamAttempt, ExamResult, ThematicArea, MentorshipCycle, CycleThematicArea, CycleFacility, Assignment, ExamSubmission, ExamSubmissionAnswer, ExamSubmissionResult } = require('../models');
 
 function findThematicArea(id, options = {}) {
 	return ThematicArea.findByPk(id, options);
@@ -13,8 +13,14 @@ function findCycleThematicArea(cycleId, thematicAreaId, options = {}) {
 	return CycleThematicArea.findOne({ where: { cycle_id: cycleId, thematic_area_id: thematicAreaId }, transaction: options });
 }
 
-function findDuplicate({ thematicAreaId, cycleId, stage, version }, transaction) {
-	return Exam.findOne({ where: { thematic_area_id: thematicAreaId, cycle_id: cycleId, stage, version }, transaction });
+function findExamByScope({ thematicAreaId, cycleId }, transaction, lock = false) {
+	return Exam.findOne({ where: { thematic_area_id: thematicAreaId, cycle_id: cycleId, canonical_exam_id: null }, transaction, ...(lock ? { lock: transaction?.LOCK?.UPDATE } : {}) });
+}
+
+async function resolveCanonicalExamId(examId, transaction) {
+	const exam = await Exam.findByPk(examId, { attributes: ['id', 'canonical_exam_id'], transaction });
+	if (!exam) return null;
+	return Number(exam.canonical_exam_id || exam.id);
 }
 
 function createExam(data, transaction) {
@@ -29,14 +35,100 @@ function createOptions(data, transaction) {
 	return ExamOption.bulkCreate(data, { transaction });
 }
 
-function findExamById(id) {
-	return Exam.findByPk(id, {
-		attributes: ['id', 'title', 'stage', 'cycle_id', 'thematic_area_id', 'version', 'is_published', 'is_authorized'],
+function createAnswerKey(data, transaction) { return ExamAnswerKey.create(data, { transaction }); }
+
+
+async function findQuestionSetForAnswerKey({ examId, stage }, transaction) {
+	const canonicalExamId = await resolveCanonicalExamId(examId, transaction);
+	if (canonicalExamId == null) return null;
+	return ExamQuestionSet.findOne({
+		where: { exam_id: canonicalExamId, stage }, order: [['version', 'DESC']], transaction,
+		include: [{ model: Exam, as: 'exam', required: true, attributes: ['id', 'title', 'cycle_id', 'thematic_area_id'] }, {
+			model: ExamQuestion, as: 'questions', required: true, attributes: ['id', 'question_text', 'marks', 'order_number'],
+			include: [{ model: ExamOption, as: 'options', attributes: ['id', 'option_label', 'option_text'] }, { model: ExamAnswerKey, as: 'answerKey', include: [{ model: ExamOption, as: 'correctOption', attributes: ['id', 'option_label', 'option_text'] }] }],
+		}],
 	});
 }
 
-function updateExamStatus(id, values) {
-	return Exam.update(values, { where: { id }, returning: true });
+async function replaceAnswerKeys(questionSetId, rows, transaction) {
+	const existingRows = await ExamAnswerKey.findAll({ where: { question_set_id: questionSetId }, transaction, lock: transaction?.LOCK?.UPDATE });
+	const existingByQuestion = new Map(existingRows.map((row) => [Number(row.question_id), row]));
+	const creates = [];
+	for (const row of rows) {
+		const existing = existingByQuestion.get(Number(row.question_id));
+		if (!existing) {
+			creates.push(row);
+			continue;
+		}
+		await existing.update({ correct_option_id: row.correct_option_id, updated_by: row.updated_by }, { transaction });
+	}
+	if (creates.length) await ExamAnswerKey.bulkCreate(creates, { transaction });
+	return ExamAnswerKey.findAll({ where: { question_set_id: questionSetId }, transaction });
+}
+
+async function findExamById(id) {
+	const canonicalExamId = await resolveCanonicalExamId(id);
+	if (canonicalExamId == null) return null;
+	return Exam.findByPk(canonicalExamId, {
+		attributes: ['id', 'title', 'cycle_id', 'thematic_area_id'],
+	});
+}
+
+async function findExamDeletionState(examId, transaction) {
+	const canonicalExamId = await resolveCanonicalExamId(examId, transaction);
+	if (canonicalExamId == null) return null;
+	const exam = await Exam.findByPk(canonicalExamId, { transaction, lock: transaction?.LOCK?.UPDATE });
+	if (!exam) return null;
+	const relatedExams = await Exam.findAll({
+		where: { [Op.or]: [{ id: canonicalExamId }, { canonical_exam_id: canonicalExamId }] },
+		attributes: ['id'], transaction,
+	});
+	const examIds = relatedExams.map((record) => Number(record.id));
+	const [submissionCount, resultCount, attemptCount, legacyResultCount] = await Promise.all([
+		ExamSubmission.count({ where: { exam_id: { [Op.in]: examIds } }, transaction }),
+		ExamSubmissionResult.count({ where: { exam_id: { [Op.in]: examIds } }, transaction }),
+		ExamAttempt.count({ where: { exam_id: { [Op.in]: examIds } }, transaction }),
+		ExamResult.count({ where: { exam_id: { [Op.in]: examIds } }, transaction }),
+	]);
+	return { exam, examIds, submissionCount, resultCount, attemptCount, legacyResultCount, legacyAliasCount: Math.max(0, examIds.length - 1) };
+}
+
+async function deleteExamTree(examId, transaction) {
+	const questionSets = await ExamQuestionSet.findAll({ where: { exam_id: examId }, attributes: ['id'], transaction });
+	const questionSetIds = questionSets.map((set) => set.id);
+	const questions = await ExamQuestion.findAll({ where: { question_set_id: { [Op.in]: questionSetIds } }, attributes: ['id'], transaction });
+	const questionIds = questions.map((question) => question.id);
+	if (questionSetIds.length) await ExamAnswerKey.destroy({ where: { question_set_id: { [Op.in]: questionSetIds } }, transaction });
+	if (questionIds.length) await ExamOption.destroy({ where: { question_id: { [Op.in]: questionIds } }, transaction });
+	if (questionSetIds.length) await ExamQuestion.destroy({ where: { question_set_id: { [Op.in]: questionSetIds } }, transaction });
+	if (questionSetIds.length) await ExamQuestionSet.destroy({ where: { id: { [Op.in]: questionSetIds } }, transaction });
+	return Exam.destroy({ where: { id: examId }, transaction });
+}
+
+async function findQuestionSetByVersion({ examId, stage, version }, transaction) {
+	const canonicalExamId = await resolveCanonicalExamId(examId, transaction);
+	if (canonicalExamId == null) return null;
+	return ExamQuestionSet.findOne({ where: { exam_id: canonicalExamId, stage, version }, transaction });
+}
+
+async function findLatestQuestionSet({ examId, stage }, transaction, lock = false) {
+	const canonicalExamId = await resolveCanonicalExamId(examId, transaction);
+	if (canonicalExamId == null) return null;
+	return ExamQuestionSet.findOne({ where: { exam_id: canonicalExamId, stage }, order: [['version', 'DESC']], transaction, ...(lock ? { lock: transaction?.LOCK?.UPDATE } : {}) });
+}
+
+function createQuestionSet(data, transaction) {
+	return ExamQuestionSet.create(data, { transaction });
+}
+
+function updateQuestionSetStatus(id, values) {
+	return ExamQuestionSet.update(values, { where: { id }, returning: true });
+}
+
+async function findQuestionSetForPublication({ examId, stage }) {
+	const canonicalExamId = await resolveCanonicalExamId(examId);
+	if (canonicalExamId == null) return null;
+	return ExamQuestionSet.findOne({ where: { exam_id: canonicalExamId, stage }, order: [['version', 'DESC']] });
 }
 
 function cycleScopeInclude(facilityId) {
@@ -53,23 +145,26 @@ function cycleScopeInclude(facilityId) {
 
 function findExams({ facilityId } = {}) {
 	return Exam.findAll({
-		attributes: ['id', 'title', 'description', 'stage', 'cycle_id', 'thematic_area_id', 'version', 'total_questions', 'total_marks', 'is_published', 'is_authorized'],
-		include: [cycleScopeInclude(facilityId), { model: ThematicArea, as: 'thematicArea', attributes: ['id', 'code', 'name'] }],
+		where: { canonical_exam_id: null },
+		attributes: ['id', 'title', 'description', 'cycle_id', 'thematic_area_id'],
+		include: [cycleScopeInclude(facilityId), { model: ThematicArea, as: 'thematicArea', attributes: ['id', 'code', 'name'] }, {
+			model: ExamQuestionSet, as: 'questionSets', attributes: ['id', 'stage', 'version', 'total_questions', 'total_marks', 'is_published', 'is_authorized'],
+		}],
 		order: [['created_at', 'DESC'], ['id', 'DESC']],
 	});
 }
 
-function findExamDetailsById(id, { facilityId } = {}) {
+async function findExamDetailsById(id, { facilityId } = {}) {
+	const canonicalExamId = await resolveCanonicalExamId(id);
+	if (canonicalExamId == null) return null;
 	return Exam.findOne({
-		where: { id },
-		attributes: ['id', 'title', 'description', 'stage', 'cycle_id', 'thematic_area_id', 'version', 'total_questions', 'total_marks', 'is_published', 'is_authorized'],
+		where: { id: canonicalExamId, canonical_exam_id: null },
+		attributes: ['id', 'title', 'description', 'cycle_id', 'thematic_area_id'],
 		include: [cycleScopeInclude(facilityId), { model: ThematicArea, as: 'thematicArea', attributes: ['id', 'code', 'name'] }, {
-			model: ExamQuestion,
-			as: 'questions',
-			attributes: ['id', 'question_text', 'question_type', 'marks', 'order_number'],
-			include: [{ model: ExamOption, as: 'options', attributes: ['id', 'option_label', 'option_text'] }],
+			model: ExamQuestionSet, as: 'questionSets', attributes: ['id', 'stage', 'version', 'total_questions', 'total_marks', 'is_published', 'is_authorized'],
+			include: [{ model: ExamQuestion, as: 'questions', attributes: ['id', 'question_text', 'question_type', 'marks', 'order_number'], include: [{ model: ExamOption, as: 'options', attributes: ['id', 'option_label', 'option_text'] }] }],
 		}],
-		order: [[{ model: ExamQuestion, as: 'questions' }, 'order_number', 'ASC'], [{ model: ExamQuestion, as: 'questions' }, { model: ExamOption, as: 'options' }, 'option_label', 'ASC']],
+		order: [[{ model: ExamQuestionSet, as: 'questionSets' }, 'stage', 'ASC'], [{ model: ExamQuestionSet, as: 'questionSets' }, 'version', 'DESC'], [{ model: ExamQuestionSet, as: 'questionSets' }, { model: ExamQuestion, as: 'questions' }, 'order_number', 'ASC']],
 	});
 }
 
@@ -92,35 +187,53 @@ function findMenteeExamAssignment({ menteeId, cycleId, thematicAreaId, facilityI
 }
 
 function findPublishedExams({ cycleId, thematicAreaId, stage }) {
-	return Exam.findAll({
-		where: {
-			cycle_id: cycleId,
-			thematic_area_id: thematicAreaId,
-			stage,
-			is_published: true,
-			is_authorized: true,
-		},
-		attributes: [
-			'id', 'title', 'description', 'stage', 'cycle_id', 'thematic_area_id',
-			'version', 'total_questions', 'total_marks', 'is_published', 'is_authorized',
-		],
-		include: [{
-			model: ExamQuestion,
-			as: 'questions',
-			required: true,
+	return ExamQuestionSet.findAll({
+		where: { stage, is_published: true, is_authorized: true },
+		include: [{ model: Exam, as: 'exam', required: true, where: { cycle_id: cycleId, thematic_area_id: thematicAreaId, canonical_exam_id: null }, attributes: ['id', 'title', 'description', 'cycle_id', 'thematic_area_id'] }, {
+			model: ExamQuestion, as: 'questions', required: true,
 			attributes: ['id', 'question_text', 'marks', 'order_number'],
-			include: [{
-				model: ExamOption,
-				as: 'options',
-				required: true,
-				attributes: ['id', 'option_label', 'option_text'],
-			}],
+			include: [{ model: ExamOption, as: 'options', required: true, attributes: ['id', 'option_label', 'option_text'] }],
 		}],
-		order: [
-			['version', 'DESC'],
-			[{ model: ExamQuestion, as: 'questions' }, 'order_number', 'ASC'],
-			[{ model: ExamQuestion, as: 'questions' }, { model: ExamOption, as: 'options' }, 'option_label', 'ASC'],
-		],
+		order: [['version', 'DESC'], [{ model: ExamQuestion, as: 'questions' }, 'order_number', 'ASC'], [{ model: ExamQuestion, as: 'questions' }, { model: ExamOption, as: 'options' }, 'option_label', 'ASC']],
+	});
+}
+
+async function findPublishedExamForSubmission(examId, stage, transaction) {
+	const canonicalExamId = await resolveCanonicalExamId(examId, transaction);
+	if (canonicalExamId == null) return null;
+	return ExamQuestionSet.findOne({
+		where: { exam_id: canonicalExamId, stage, is_published: true, is_authorized: true },
+		include: [{ model: Exam, as: 'exam', required: true, attributes: ['id', 'title', 'cycle_id', 'thematic_area_id'] }, {
+			model: ExamQuestion, as: 'questions', required: true, attributes: ['id', 'marks', 'order_number'],
+			include: [{ model: ExamOption, as: 'options', required: true, attributes: ['id', 'question_id'] }, { model: ExamAnswerKey, as: 'answerKey', required: true, attributes: ['correct_option_id'] }],
+		}],
+		order: [['version', 'DESC'], [{ model: ExamQuestion, as: 'questions' }, 'order_number', 'ASC']], transaction,
+	});
+}
+
+function findSubmission({ examId, menteeId, stage }, transaction) {
+	return ExamSubmission.findOne({ where: { exam_id: examId, mentee_id: menteeId, stage }, transaction });
+}
+
+function createSubmission(data, transaction) {
+	return ExamSubmission.create(data, { transaction });
+}
+
+function createSubmissionAnswers(data, transaction) {
+	return ExamSubmissionAnswer.bulkCreate(data, { transaction });
+}
+
+function createSubmissionResult(data, transaction) {
+	return ExamSubmissionResult.create(data, { transaction });
+}
+
+async function findMenteeSubmissionResults({ examId, menteeId }) {
+	const canonicalExamId = await resolveCanonicalExamId(examId);
+	if (canonicalExamId == null) return [];
+	return ExamSubmissionResult.findAll({
+		where: { exam_id: canonicalExamId, mentee_id: menteeId },
+		attributes: ['stage', 'earned_marks', 'total_marks', 'percentage', 'evaluated_at'],
+		order: [['stage', 'ASC']],
 	});
 }
 
@@ -128,15 +241,31 @@ module.exports = {
 	findThematicArea,
 	findCycle,
 	findCycleThematicArea,
-	findDuplicate,
+	findExamByScope,
+	resolveCanonicalExamId,
+	findQuestionSetByVersion,
+	findLatestQuestionSet,
+	createQuestionSet,
+	updateQuestionSetStatus,
+	findQuestionSetForPublication,
 	createExam,
 	createQuestion,
 	createOptions,
+	createAnswerKey,
+	findQuestionSetForAnswerKey,
+	replaceAnswerKeys,
 	findExamById,
-	updateExamStatus,
+	findExamDeletionState,
+	deleteExamTree,
 	findExams,
 	findExamDetailsById,
 	findMentorExamAssignment,
 	findMenteeExamAssignment,
 	findPublishedExams,
+	findPublishedExamForSubmission,
+	findSubmission,
+	createSubmission,
+	createSubmissionAnswers,
+	createSubmissionResult,
+	findMenteeSubmissionResults,
 };

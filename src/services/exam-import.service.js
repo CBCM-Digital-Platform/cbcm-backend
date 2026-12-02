@@ -6,7 +6,7 @@ const { toExamImportResponse } = require('../dtos/response/exam-import.response.
 
 function mapDatabaseError(error) {
 	if (error?.name === 'SequelizeUniqueConstraintError') {
-		return new AppError('An Exam already exists for this thematic area, cycle, stage, and version.', 409, 'EXAM_ALREADY_EXISTS');
+		return new AppError('An Exam or question-set version already exists for this scope.', 409, 'EXAM_ALREADY_EXISTS');
 	}
 	return error;
 }
@@ -25,43 +25,44 @@ async function importExam({ actor, metadata, upload }) {
 			if (!cycle) throw new AppError('Mentorship cycle was not found.', 404, 'CYCLE_NOT_FOUND');
 			if (!assignment) throw new AppError('Thematic area is not assigned to the mentorship cycle.', 400, 'INVALID_CYCLE_THEMATIC_AREA');
 
-			if (await repository.findDuplicate(metadata, transaction)) {
-				throw new AppError('An Exam already exists for this thematic area, cycle, stage, and version.', 409, 'EXAM_ALREADY_EXISTS');
+			let exam = await repository.findExamByScope({ thematicAreaId: metadata.thematicAreaId, cycleId: metadata.cycleId }, transaction, true);
+			if (!exam) exam = await repository.createExam({
+				title: metadata.title, description: metadata.description,
+				thematic_area_id: metadata.thematicAreaId, cycle_id: metadata.cycleId,
+				created_by: actor.id, updated_by: actor.id,
+			}, transaction);
+			const latestSet = await repository.findLatestQuestionSet({ examId: exam.id, stage: metadata.stage }, transaction, true);
+			const version = metadata.version || (Number(latestSet?.version || 0) + 1);
+			if (await repository.findQuestionSetByVersion({ examId: exam.id, stage: metadata.stage, version }, transaction)) {
+				throw new AppError('A question set already exists for this Exam stage and version.', 409, 'EXAM_ALREADY_EXISTS');
 			}
-
-			const exam = await repository.createExam({
-				title: metadata.title,
-				description: metadata.description,
-				stage: metadata.stage,
-				thematic_area_id: metadata.thematicAreaId,
-				cycle_id: metadata.cycleId,
-				version: metadata.version,
-				total_questions: rows.length,
-				total_marks: rows.reduce((sum, row) => sum + row.marks, 0),
-				is_published: false,
-				is_authorized: false,
-				created_by: actor.id,
-				updated_by: actor.id,
+			const questionSet = await repository.createQuestionSet({
+				exam_id: exam.id, stage: metadata.stage, version,
+				total_questions: rows.length, total_marks: rows.reduce((sum, row) => sum + row.marks, 0),
+				is_published: false, is_authorized: false, created_by: actor.id, updated_by: actor.id,
 			}, transaction);
 
 			for (let index = 0; index < rows.length; index += 1) {
 				const row = rows[index];
 				const question = await repository.createQuestion({
 					exam_id: exam.id,
+					question_set_id: questionSet.id,
 					question_text: row.question,
 					question_type: 'single_choice',
 					marks: row.marks,
 					order_number: index + 1,
 				}, transaction);
-				await repository.createOptions(['A', 'B', 'C', 'D'].map((label) => ({
+				const options = await repository.createOptions(['A', 'B', 'C', 'D'].map((label) => ({
 					question_id: question.id,
 					option_label: label,
 					option_text: row.options[label],
-					is_correct: row.correctAnswer === label,
 				})), transaction);
+				const correctOption = options.find((option) => option.option_label === row.correctAnswer);
+				if (!correctOption) throw new AppError('The imported correct option could not be resolved.', 400, 'INVALID_EXAM_ANSWER_KEY');
+				await repository.createAnswerKey({ question_set_id: questionSet.id, question_id: question.id, correct_option_id: correctOption.id, created_by: actor.id, updated_by: actor.id }, transaction);
 			}
 
-			return toExamImportResponse(exam, { thematicArea, cycle, rowCount: rows.length });
+			return toExamImportResponse(exam, questionSet, { thematicArea, cycle, rowCount: rows.length });
 		});
 	} catch (error) {
 		throw mapDatabaseError(error);

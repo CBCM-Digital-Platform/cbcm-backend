@@ -39,13 +39,26 @@ describe('Swagger / OpenAPI Configuration Validation', () => {
 		assert.equal(userGuidesTag.description, 'User guide management (Facility Admin only)');
 	});
 
-	it('should not document retired mentee module assignment endpoints', () => {
-		const raw = fs.readFileSync(specPath, 'utf8');
-		const doc = yaml.load(raw);
-		assert.equal(doc.tags.some((entry) => entry.name === 'Mentee Module Assignments'), false);
-		assert.equal(doc.paths['/api/v1/learning/mentees/{menteeId}/modules'], undefined);
-		assert.equal(doc.paths['/api/v1/learning/modules/{moduleId}/assignments'], undefined);
-		assert.equal(doc.paths['/api/v1/learning/modules/{moduleId}/mentees/{menteeId}/assignment'], undefined);
+	it('documents cycle-scoped mentor module access endpoints', () => {
+		const { swaggerSpec } = require('../../src/config/swagger');
+		assert.ok(swaggerSpec.paths['/api/v1/learning/modules/{moduleId}/mentees/{menteeId}/access']);
+		assert.ok(swaggerSpec.paths['/api/v1/learning/modules/{moduleId}/mentees/{menteeId}/access'].post);
+		assert.ok(swaggerSpec.paths['/api/v1/learning/modules/{moduleId}/mentees/{menteeId}/access'].delete);
+		assert.equal(swaggerSpec.paths['/api/v1/learning/modules/{moduleId}/assignments'], undefined);
+		assert.equal(swaggerSpec.paths['/api/v1/learning/modules/{moduleId}/mentees/{menteeId}/assignment'], undefined);
+	});
+
+	it('includes the complete Exam and mentor module access APIs in the main Swagger page', async () => {
+		const { swaggerSpec } = require('../../src/config/swagger');
+		assert.ok(swaggerSpec.paths['/api/v1/exams/{examId}/submit']);
+		assert.ok(swaggerSpec.paths['/api/v1/exams/{examId}/my-results']);
+		assert.ok(swaggerSpec.paths['/api/v1/learning/modules/{moduleId}/mentees/{menteeId}/access']);
+		const request = require('supertest');
+		const app = require('../../src/app');
+		const mainSpecScript = await request(app).get('/api/docs/swagger-ui-init.js');
+		assert.equal(mainSpecScript.status, 200);
+		assert.match(mainSpecScript.text, /\/api\/v1\/exams\/\{examId\}\/submit/);
+		assert.match(mainSpecScript.text, /\/api\/v1\/learning\/modules\/\{moduleId\}\/mentees/);
 	});
 
 	it('should resolve all internal $ref references within openapi.yaml', () => {

@@ -152,7 +152,7 @@ async function listActiveMentorThematicAreaIds(mentorId) {
 		.filter((value) => Number.isFinite(value) && value > 0))];
 }
 
-async function hasActiveMentorThematicAreaAssignment({ mentorId, thematicAreaId }) {
+async function hasActiveMentorThematicAreaAssignment({ mentorId, thematicAreaId, cycleId }) {
 	if (!mentorId || !thematicAreaId || !models.Assignment) return false;
 	const mentor = await models.User.findByPk(mentorId, {
 		attributes: ['id', 'role', 'status'],
@@ -160,13 +160,15 @@ async function hasActiveMentorThematicAreaAssignment({ mentorId, thematicAreaId 
 	if (!mentor || String(mentor.role || '').toLowerCase() !== 'mentor') return false;
 	if (mentor.status && String(mentor.status).toLowerCase() !== 'active') return false;
 
-	const assignment = await models.Assignment.findOne({
-		where: {
+	const where = {
 			mentor_id: mentorId,
 			thematic_area_id: Number(thematicAreaId),
 			status: { [Op.in]: ['assigned', 'active'] },
 			unassigned_at: null,
-		},
+		};
+	if (cycleId != null) where.cycle_id = Number(cycleId);
+	const assignment = await models.Assignment.findOne({
+		where,
 		attributes: ['id'],
 	});
 	return Boolean(assignment);

@@ -27,7 +27,8 @@ function parseExamImportMetadata(body = {}) {
 	const stage = String(body.stage || '').trim().toUpperCase();
 	const thematicAreaId = parsePositiveInteger(body.thematic_area_id ?? body.thematicAreaId, 'thematic_area_id');
 	const cycleId = parsePositiveInteger(body.cycle_id ?? body.cycleId, 'cycle_id');
-	const version = parsePositiveInteger(body.version ?? 1, 'version');
+	const version = body.version === undefined || body.version === null || body.version === ''
+		? null : parsePositiveInteger(body.version, 'version');
 	if (!title) throw new AppError('Exam title is required.', 400, 'VALIDATION_ERROR');
 	if (!['PRE_TEST', 'POST_TEST'].includes(stage)) {
 		throw new AppError('stage must be PRE_TEST or POST_TEST.', 400, 'VALIDATION_ERROR');

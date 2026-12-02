@@ -1,6 +1,7 @@
 const express = require('express');
 const cors = require('cors');
 const { swaggerSpec } = require('./config/swagger');
+const { examSwaggerSpec } = require('./config/exams-swagger');
 const swaggerUi = require('swagger-ui-express');
 const routes = require('./routes');
 const { notFoundHandler, errorHandler } = require('./middlewares/error-handler.middleware');
@@ -41,7 +42,15 @@ app.get('/', (req, res) => {
   });
 });
 
-app.use('/api/docs', swaggerUi.serve, swaggerUi.setup(swaggerSpec, {
+app.use('/api/docs/exams', ...swaggerUi.serveFiles(examSwaggerSpec, {
+  swaggerOptions: { persistAuthorization: true, tryItOutEnabled: true },
+}), swaggerUi.setup(examSwaggerSpec, {
+  swaggerOptions: { persistAuthorization: true, tryItOutEnabled: true },
+  customSiteTitle: 'CBCM Examination Management API Documentation',
+}));
+app.use('/api/docs', ...swaggerUi.serveFiles(swaggerSpec, {
+  swaggerOptions: { persistAuthorization: true, tryItOutEnabled: true },
+}), swaggerUi.setup(swaggerSpec, {
   swaggerOptions: {
     persistAuthorization: true,
     tryItOutEnabled: true,
