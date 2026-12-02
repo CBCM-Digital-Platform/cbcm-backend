@@ -120,7 +120,99 @@ router.post(
 	validate(validator.parseModuleAccess),
 	controller.assignModuleToMentee
 );
+/**
+ * @swagger
+ * /api/v1/learning/modules/{moduleId}/mentees:
+ *   get:
+ *     tags: [Mentor-to-Mentee Learning Module Assignment]
+ *     summary: List mentees assigned to a learning module
+ *     description: >
+ *       Mentors can list mentees whose module access they granted. The module must be published and authorized,
+ *       and the mentor must have an active assignment in the module's thematic area.
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - name: moduleId
+ *         in: path
+ *         required: true
+ *         schema:
+ *           type: integer
+ *           minimum: 1
+ *     responses:
+ *       '200':
+ *         description: Module progress records for mentees assigned by the authenticated mentor.
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               required: [success, data]
+ *               properties:
+ *                 success:
+ *                   type: boolean
+ *                   example: true
+ *                 data:
+ *                   type: array
+ *                   items:
+ *                     $ref: '#/components/schemas/LearningModuleProgress'
+ *       '400':
+ *         $ref: '#/components/responses/BadRequest'
+ *       '401':
+ *         $ref: '#/components/responses/Unauthorized'
+ *       '403':
+ *         $ref: '#/components/responses/Forbidden'
+ *       '404':
+ *         $ref: '#/components/responses/NotFound'
+ *       '409':
+ *         $ref: '#/components/responses/Conflict'
+ *       '500':
+ *         $ref: '#/components/responses/ServerError'
+ */
 router.get('/modules/:moduleId/mentees', requireRole(Role.MENTOR), validateId('moduleId'), controller.listModuleMentees);
+/**
+ * @swagger
+ * /api/v1/learning/mentees/{menteeId}/modules:
+ *   get:
+ *     tags: [Mentor-to-Mentee Learning Module Assignment]
+ *     summary: List learning modules assigned to a mentee
+ *     description: >
+ *       Available to system admins, facility admins, and mentors. Facility admins are restricted to mentees in their
+ *       facility; mentors can view progress for modules they assigned to the mentee.
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - name: menteeId
+ *         in: path
+ *         required: true
+ *         schema:
+ *           type: integer
+ *           minimum: 1
+ *     responses:
+ *       '200':
+ *         description: Module progress records visible to the authenticated user.
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               required: [success, data]
+ *               properties:
+ *                 success:
+ *                   type: boolean
+ *                   example: true
+ *                 data:
+ *                   type: array
+ *                   items:
+ *                     $ref: '#/components/schemas/LearningModuleProgress'
+ *       '400':
+ *         $ref: '#/components/responses/BadRequest'
+ *       '401':
+ *         $ref: '#/components/responses/Unauthorized'
+ *       '403':
+ *         $ref: '#/components/responses/Forbidden'
+ *       '404':
+ *         $ref: '#/components/responses/NotFound'
+ *       '500':
+ *         $ref: '#/components/responses/ServerError'
+ */
 router.get('/mentees/:menteeId/modules', requireRole([Role.ADMIN, Role.FACILITY_ADMIN, Role.MENTOR]), validateId('menteeId'), controller.getMenteeModules);
 router.delete(
 	'/modules/:moduleId/mentees/:menteeId/access',

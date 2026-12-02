@@ -232,7 +232,7 @@ async function findMenteeSubmissionResults({ examId, menteeId }) {
 	if (canonicalExamId == null) return [];
 	return ExamSubmissionResult.findAll({
 		where: { exam_id: canonicalExamId, mentee_id: menteeId },
-		attributes: ['stage', 'earned_marks', 'total_marks', 'percentage', 'evaluated_at'],
+		attributes: ['id', 'submission_id', 'exam_id', 'question_set_id', 'mentee_id', 'stage', 'earned_marks', 'total_marks', 'percentage', 'evaluated_at'],
 		order: [['stage', 'ASC']],
 	});
 }
