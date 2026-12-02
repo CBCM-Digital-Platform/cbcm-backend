@@ -20,8 +20,8 @@ const validate = (parser) => (req, res, next) => {
 const validateId = (fieldName) => (req, res, next) => {
 	try {
 		if (fieldName === 'moduleId') req.params.moduleId = validator.parseId(req.params.moduleId, 'moduleId');
+		if (fieldName === 'menteeId') req.params.menteeId = validator.parseId(req.params.menteeId, 'menteeId');
 		if (fieldName === 'thematicAreaId') req.params.thematicAreaId = validator.parseId(req.params.thematicAreaId, 'thematicAreaId');
-		if (fieldName === 'quizId') req.params.quizId = validator.parseId(req.params.quizId, 'quizId');
 		if (fieldName === 'id') req.params.id = validator.parseId(req.params.id, 'id');
 		if (fieldName === 'questionId') req.params.questionId = validator.parseId(req.params.questionId, 'questionId');
 		if (fieldName === 'optionId') req.params.optionId = validator.parseId(req.params.optionId, 'optionId');
@@ -39,16 +39,101 @@ const validateId = (fieldName) => (req, res, next) => {
 router.use(authenticate);
 
 router.get('/modules', controller.listModules);
+/**
+ * @swagger
+ * /api/v1/learning/modules/{moduleId}/mentees/{menteeId}/access:
+ *   post:
+ *     tags: [Mentor-to-Mentee Learning Module Assignment]
+ *     summary: Grant a mentee access to a learning module
+ *     description: >
+ *       Mentors may grant access only to an actively assigned mentee within the module's authorized thematic-area and cycle scope.
+ *       The cycleId is automatically resolved from the mentor-mentee assignment; do not provide it in the request body.
+ *       If multiple active cycles match the module and mentee, the request is rejected with an ambiguity error.
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - name: moduleId
+ *         in: path
+ *         required: true
+ *         schema:
+ *           type: integer
+ *           minimum: 1
+ *       - name: menteeId
+ *         in: path
+ *         required: true
+ *         schema:
+ *           type: integer
+ *           minimum: 1
+ *     requestBody:
+ *       required: false
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             properties: {}
+ *     responses:
+ *       '201':
+ *         $ref: '#/components/responses/LearningCreated'
+ *       '400':
+ *         $ref: '#/components/responses/BadRequest'
+ *       '401':
+ *         $ref: '#/components/responses/Unauthorized'
+ *       '403':
+ *         $ref: '#/components/responses/Forbidden'
+ *       '404':
+ *         $ref: '#/components/responses/NotFound'
+ *       '409':
+ *         $ref: '#/components/responses/Conflict'
+ *   delete:
+ *     tags: [Mentor-to-Mentee Learning Module Assignment]
+ *     summary: Revoke a mentee's module access
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - name: moduleId
+ *         in: path
+ *         required: true
+ *         schema:
+ *           type: integer
+ *           minimum: 1
+ *       - name: menteeId
+ *         in: path
+ *         required: true
+ *         schema:
+ *           type: integer
+ *           minimum: 1
+ *     responses:
+ *       '200':
+ *         $ref: '#/components/responses/LearningAction'
+ *       '401':
+ *         $ref: '#/components/responses/Unauthorized'
+ *       '403':
+ *         $ref: '#/components/responses/Forbidden'
+ *       '404':
+ *         $ref: '#/components/responses/NotFound'
+ */
+router.post(
+	'/modules/:moduleId/mentees/:menteeId/access',
+	requireRole(Role.MENTOR),
+	validateId('moduleId'),
+	validateId('menteeId'),
+	validate(validator.parseModuleAccess),
+	controller.assignModuleToMentee
+);
+router.get('/modules/:moduleId/mentees', requireRole(Role.MENTOR), validateId('moduleId'), controller.listModuleMentees);
+router.get('/mentees/:menteeId/modules', requireRole([Role.ADMIN, Role.FACILITY_ADMIN, Role.MENTOR]), validateId('menteeId'), controller.getMenteeModules);
+router.delete(
+	'/modules/:moduleId/mentees/:menteeId/access',
+	requireRole(Role.MENTOR),
+	validateId('moduleId'),
+	validateId('menteeId'),
+	controller.revokeModuleAssignment
+);
 router.post('/modules', requireRole(Role.ADMIN), validate(validator.parseModule), controller.createModule);
 router.get('/modules/:id', validateId('id'), controller.getModule);
 router.patch('/modules/:id', requireRole(Role.ADMIN), validateId('id'), validate(validator.parseModulePatch), controller.updateModule);
 router.put('/modules/:id', requireRole(Role.ADMIN), validateId('id'), validate(validator.parseModule), controller.updateModule);
 router.delete('/modules/:id', requireRole(Role.ADMIN), validateId('id'), controller.deleteModule);
-
-router.post('/modules/:moduleId/quizzes', requireRole(Role.ADMIN), validateId('moduleId'), validate(validator.parseQuiz), controller.createQuiz);
-router.post('/thematic-areas/:thematicAreaId/quiz', requireRole(Role.ADMIN), validateId('thematicAreaId'), validate(validator.parseThematicAreaQuiz), controller.createThematicAreaQuiz);
-router.get('/thematic-areas/:thematicAreaId/quiz', requireRole([Role.ADMIN, Role.FACILITY_ADMIN, Role.MENTOR, Role.MENTEE]), validateId('thematicAreaId'), controller.getQuizByThematicArea);
-router.patch('/quizzes/:quizId', requireRole(Role.ADMIN), validateId('quizId'), validate(validator.parseQuizPatch), controller.updateQuiz);
 
 router.get('/my/modules', requireRole('mentee'), controller.getMyModules);
 router.get('/my/modules/:moduleId', requireRole('mentee'), validateId('moduleId'), controller.getMyModuleProgress);
@@ -82,26 +167,5 @@ router.get('/my/resources', requireRole(Role.MENTEE), resourcesController.listMy
 router.get('/my/resources/:resourceId', requireRole(Role.MENTEE), validateId('resourceId'), resourcesController.getMyResource);
 router.get('/my/resources/:resourceId/content', requireRole(Role.MENTEE), validateId('resourceId'), resourcesController.downloadMyResource);
 router.post('/my/resources/:resourceId/complete', requireRole(Role.MENTEE), validateId('resourceId'), resourcesController.completeMyResource);
-
-router.get('/modules/:moduleId/quiz', requireRole('mentee'), validateId('moduleId'), controller.getQuizByModule);
-router.get('/modules/:moduleId/quizzes', requireRole([Role.ADMIN, Role.FACILITY_ADMIN, Role.MENTOR, Role.MENTEE]), validateId('moduleId'), controller.getQuizByModuleForViewer);
-router.get('/quizzes/:quizId', requireRole('mentee'), validateId('quizId'), controller.getQuiz);
-router.post('/quizzes/:quizId/start', requireRole('mentee'), validateId('quizId'), controller.startQuizAttempt);
-router.post('/quizzes/:quizId/submit', requireRole('mentee'), validateId('quizId'), validate(validator.parseQuizSubmission), controller.submitQuiz);
-router.get('/quizzes/:quizId/results', requireRole('mentee'), validateId('quizId'), controller.getQuizResults);
-router.get('/quizzes/:quizId/attempts', requireRole('mentee'), validateId('quizId'), controller.getQuizAttempts);
-
-router.get('/quizzes/:quizId/answer-key', requireRole([Role.ADMIN, Role.FACILITY_ADMIN, Role.MENTOR]), validateId('quizId'), controller.getQuizAnswerKey);
-router.post('/quizzes/:quizId/questions', requireRole(Role.ADMIN), validateId('quizId'), validate(validator.parseQuestion), controller.createQuizQuestion);
-router.get('/quizzes/:quizId/questions', requireRole([Role.ADMIN, Role.FACILITY_ADMIN, Role.MENTOR]), validateId('quizId'), controller.listQuizQuestions);
-router.put('/quizzes/:quizId/questions/:questionId', requireRole(Role.ADMIN), validateId('quizId'), validateId('questionId'), validate(validator.parseQuestion), controller.updateQuizQuestion);
-router.delete('/quizzes/:quizId/questions/:questionId', requireRole(Role.ADMIN), validateId('quizId'), validateId('questionId'), controller.deleteQuizQuestion);
-
-router.post('/questions/:questionId/options', requireRole(Role.ADMIN), validateId('questionId'), validate(validator.parseOption), controller.createQuestionOption);
-router.put('/questions/:questionId/options/:optionId', requireRole(Role.ADMIN), validateId('questionId'), validateId('optionId'), validate(validator.parseOption), controller.updateQuestionOption);
-router.delete('/questions/:questionId/options/:optionId', requireRole(Role.ADMIN), validateId('questionId'), validateId('optionId'), controller.deleteQuestionOption);
-
-router.post('/resources/:resourceId/answer-key-applications', requireRole(Role.ADMIN), validateId('resourceId'), controller.startAnswerKeyApplication);
-router.post('/answer-key-applications/:applicationId/extract', requireRole(Role.ADMIN), validateId('applicationId'), controller.extractAnswerKeyApplication);
 
 module.exports = router;

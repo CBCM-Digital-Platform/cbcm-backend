@@ -2,23 +2,29 @@ const AppError = require('../errors/app-error');
 const repository = require('../repositories/exams.repository');
 const { toExamPublicationResponse } = require('../dtos/response/exam-publication.response.dto');
 
-async function updatePublication({ examId, actor, field }) {
+async function updatePublication({ examId, stage, actor, field }) {
+	stage = String(stage || '').trim().toUpperCase();
+	if (!['PRE_TEST', 'POST_TEST'].includes(stage)) throw new AppError('stage must be PRE_TEST or POST_TEST.', 400, 'VALIDATION_ERROR');
 	const exam = await repository.findExamById(examId);
 	if (!exam) {
 		throw new AppError('Exam was not found.', 404, 'EXAM_NOT_FOUND');
 	}
 
+	const questionSet = await repository.findQuestionSetForPublication({ examId, stage });
+	if (!questionSet) throw new AppError('Question set was not found for the requested stage.', 404, 'EXAM_QUESTION_SET_NOT_FOUND');
 	const values = { [field]: true, updated_by: actor.id };
-	await repository.updateExamStatus(examId, values);
-	return toExamPublicationResponse({ ...exam.toJSON ? exam.toJSON() : exam, ...values });
+	await repository.updateQuestionSetStatus(questionSet.id, values);
+	const examValue = exam?.toJSON ? exam.toJSON() : exam;
+	const setValue = questionSet?.toJSON ? questionSet.toJSON() : questionSet;
+	return toExamPublicationResponse({ ...examValue, ...setValue, ...values });
 }
 
-async function publishExam({ examId, actor }) {
-	return updatePublication({ examId, actor, field: 'is_published' });
+async function publishExam({ examId, stage, actor }) {
+	return updatePublication({ examId, stage, actor, field: 'is_published' });
 }
 
-async function authorizeExam({ examId, actor }) {
-	return updatePublication({ examId, actor, field: 'is_authorized' });
+async function authorizeExam({ examId, stage, actor }) {
+	return updatePublication({ examId, stage, actor, field: 'is_authorized' });
 }
 
 module.exports = { publishExam, authorizeExam };

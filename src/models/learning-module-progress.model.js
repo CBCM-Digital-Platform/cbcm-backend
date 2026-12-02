@@ -5,6 +5,8 @@ module.exports = (sequelize, DataTypes) => sequelize.define('LearningModuleProgr
 	cycle_id: { type: DataTypes.INTEGER, allowNull: true },
 	assigned_by: { type: DataTypes.INTEGER },
 	assigned_at: { type: DataTypes.DATE },
+	access_revoked_at: { type: DataTypes.DATE, allowNull: true },
+	access_revoked_by: { type: DataTypes.INTEGER, allowNull: true },
 	status: { type: DataTypes.STRING, defaultValue: 'not_started' },
 	completion_percentage: { type: DataTypes.FLOAT, defaultValue: 0 },
 	started_at: { type: DataTypes.DATE },

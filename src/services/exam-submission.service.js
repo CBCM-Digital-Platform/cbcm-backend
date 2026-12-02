@@ -1,0 +1,125 @@
+const { sequelize } = require('../models');
+const AppError = require('../errors/app-error');
+const repository = require('../repositories/exams.repository');
+const examEligibilityService = require('./exam-eligibility.service');
+
+function isMentee(actor) {
+	return String(actor?.role || '').toLowerCase() === 'mentee';
+}
+
+function round(value) {
+	return Math.round((value + Number.EPSILON) * 100) / 100;
+}
+
+function alreadySubmitted(error) {
+	return error?.name === 'SequelizeUniqueConstraintError';
+}
+
+function validateAnswers(exam, answers) {
+	const questions = exam.questions || [];
+	const questionMap = new Map(questions.map((question) => [question.id, question]));
+	if (!questions.length) throw new AppError('The examination has no questions.', 400, 'EXAM_INVALID');
+	if (questions.reduce((total, question) => total + Number(question.marks || 0), 0) <= 0) {
+		throw new AppError('The examination total marks must be greater than zero.', 400, 'EXAM_INVALID');
+	}
+	if (answers.length !== questions.length) {
+		throw new AppError('An answer is required for every examination question.', 400, 'VALIDATION_ERROR');
+	}
+
+	let earnedMarks = 0;
+	for (const answer of answers) {
+		const question = questionMap.get(answer.questionId);
+		if (!question) throw new AppError('Every answer must reference a question in this examination.', 400, 'VALIDATION_ERROR');
+		const option = (question.options || []).find((candidate) => candidate.id === answer.optionId);
+		if (!option) throw new AppError('Every selected option must belong to its question.', 400, 'VALIDATION_ERROR');
+		if (Number(question.answerKey?.correct_option_id) === Number(option.id)) earnedMarks += Number(question.marks || 0);
+	}
+	return {
+		earnedMarks: round(earnedMarks),
+		totalMarks: round(questions.reduce((total, question) => total + Number(question.marks || 0), 0)),
+	};
+}
+
+async function submitExam({ examId, actor, submission }) {
+	if (!isMentee(actor) || actor.facility_id == null) {
+		throw new AppError('You do not have permission to submit an examination.', 403, 'FORBIDDEN');
+	}
+
+	const setRecord = await repository.findPublishedExamForSubmission(examId, submission.stage);
+	if (!setRecord) throw new AppError('The examination question set was not found or is not available.', 404, 'EXAM_NOT_FOUND');
+	const questionSet = setRecord?.get ? setRecord.get({ plain: true }) : setRecord;
+	const exam = questionSet.exam;
+	// A request may carry an old stage-specific Exam ID. New submissions always
+	// store the canonical parent ID resolved by the question-set association.
+	examId = exam.id;
+	await examEligibilityService.assertExamEligibility({ actor, exam, stage: submission.stage });
+	const score = validateAnswers(questionSet, submission.answers);
+	const percentage = round((score.earnedMarks / score.totalMarks) * 100);
+	const submittedAt = new Date();
+
+	try {
+		const result = await sequelize.transaction(async (transaction) => {
+			if (await repository.findSubmission({ examId, menteeId: actor.id, stage: submission.stage }, transaction)) {
+				throw new AppError('You have already submitted this examination stage.', 409, 'EXAM_ALREADY_SUBMITTED');
+			}
+			const record = await repository.createSubmission({ exam_id: examId, question_set_id: questionSet.id, mentee_id: actor.id, stage: submission.stage, submitted_at: submittedAt }, transaction);
+			await repository.createSubmissionAnswers(submission.answers.map((answer) => ({
+				submission_id: record.id,
+				question_id: answer.questionId,
+				selected_option_id: answer.optionId,
+			})), transaction);
+			await repository.createSubmissionResult({
+				submission_id: record.id,
+				exam_id: examId,
+				question_set_id: questionSet.id,
+				mentee_id: actor.id,
+				stage: submission.stage,
+				earned_marks: score.earnedMarks,
+				total_marks: score.totalMarks,
+				percentage,
+				passed: questionSet.pass_percentage == null ? false : percentage >= Number(questionSet.pass_percentage),
+				evaluated_at: submittedAt,
+			}, transaction);
+			return { examId, stage: submission.stage, earnedMarks: score.earnedMarks, totalMarks: score.totalMarks, percentage, submittedAt };
+		});
+		if (submission.stage === 'POST_TEST') {
+			try {
+				const assessmentsService = require('./assessments.service');
+				await assessmentsService.syncPostTestFromExam({
+					menteeId: actor.id,
+					cycleId: exam.cycle_id,
+					thematicAreaId: exam.thematic_area_id,
+					percentage,
+					evaluatedAt: submittedAt,
+				});
+			} catch (syncError) {
+				console.error(`Assessment auto-sync after Exam ${examId} POST_TEST submission failed:`, syncError.message);
+			}
+		}
+		return result;
+	} catch (error) {
+		if (error instanceof AppError) throw error;
+		if (alreadySubmitted(error)) throw new AppError('You have already submitted this examination stage.', 409, 'EXAM_ALREADY_SUBMITTED');
+		throw error;
+	}
+}
+
+async function getMyResults({ examId, actor }) {
+	if (!isMentee(actor)) throw new AppError('You do not have permission to view examination results.', 403, 'FORBIDDEN');
+	const exam = await repository.findExamById(examId);
+	if (!exam) throw new AppError('The examination was not found.', 404, 'EXAM_NOT_FOUND');
+	await examEligibilityService.assertExamEligibility({ actor, exam, stage: 'RESULTS' });
+	const results = await repository.findMenteeSubmissionResults({ examId, menteeId: actor.id });
+	return {
+		examId: exam.id,
+		results: results.map((result) => ({
+			stage: result.stage,
+			earnedMarks: result.earned_marks,
+			totalMarks: result.total_marks,
+			percentage: result.percentage,
+			submittedAt: result.evaluated_at,
+		})),
+	};
+}
+
+module.exports = { submitExam, getMyResults, validateAnswers };

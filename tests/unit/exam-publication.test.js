@@ -9,27 +9,25 @@ const requireRole = require('../../src/middlewares/auth/require-role.middleware'
 function setup(exam = {
 	id: 12,
 	title: 'Family Planning Post-Test',
-	stage: 'POST_TEST',
 	cycle_id: 1,
 	thematic_area_id: 7,
-	version: 1,
-	is_published: false,
-	is_authorized: false,
 }) {
 	const originals = {
 		findExamById: repository.findExamById,
-		updateExamStatus: repository.updateExamStatus,
+		findQuestionSetForPublication: repository.findQuestionSetForPublication,
+		updateQuestionSetStatus: repository.updateQuestionSetStatus,
 	};
 	let update;
 	repository.findExamById = async () => exam;
-	repository.updateExamStatus = async (_id, values) => { update = values; return [1]; };
+	repository.findQuestionSetForPublication = async ({ stage }) => ({ id: 3, stage, version: 2, is_published: false, is_authorized: false });
+	repository.updateQuestionSetStatus = async (_id, values) => { update = values; return [1]; };
 	return { originals, getUpdate: () => update };
 }
 
 test('publishes an Exam without changing authorization state', async () => {
 	const state = setup();
 	try {
-		const result = await service.publishExam({ examId: 12, actor: { id: 4 } });
+		const result = await service.publishExam({ examId: 12, stage: 'POST_TEST', actor: { id: 4 } });
 		assert.equal(state.getUpdate().is_published, true);
 		assert.equal(state.getUpdate().updated_by, 4);
 		assert.equal(result.isPublished, true);
@@ -40,7 +38,7 @@ test('publishes an Exam without changing authorization state', async () => {
 test('authorizes an Exam without changing publication state', async () => {
 	const state = setup();
 	try {
-		const result = await service.authorizeExam({ examId: 12, actor: { id: 4 } });
+		const result = await service.authorizeExam({ examId: 12, stage: 'PRE_TEST', actor: { id: 4 } });
 		assert.equal(state.getUpdate().is_authorized, true);
 		assert.equal(state.getUpdate().updated_by, 4);
 		assert.equal(result.isPublished, false);
@@ -51,7 +49,7 @@ test('authorizes an Exam without changing publication state', async () => {
 test('returns EXAM_NOT_FOUND for a missing Exam', async () => {
 	const state = setup(null);
 	try {
-		await assert.rejects(() => service.publishExam({ examId: 999, actor: { id: 4 } }), { code: 'EXAM_NOT_FOUND' });
+		await assert.rejects(() => service.publishExam({ examId: 999, stage: 'PRE_TEST', actor: { id: 4 } }), { code: 'EXAM_NOT_FOUND' });
 	} finally { Object.assign(repository, state.originals); }
 });
 

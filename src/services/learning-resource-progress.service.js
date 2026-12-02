@@ -5,7 +5,7 @@ const LearningMaterialCategory = require('../enums/learning-material-category.en
 
 const NON_MENTEE_CATEGORIES = [
 	LearningMaterialCategory.FACILITATOR_GUIDE,
-	LearningMaterialCategory.ANSWER_KEY,
+	'EXAMINATION', // Excludes legacy rows until the new migration reclassifies them.
 ];
 
 const positiveId = (value) => Number.isSafeInteger(Number(value)) && Number(value) > 0;

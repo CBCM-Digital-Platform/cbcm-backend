@@ -101,22 +101,6 @@ async function setPracticalResult(req, res) {
 	}
 }
 
-async function syncPreTest(req, res) {
-	try {
-		return successResponse(res, 200, await service.syncPreTestFromQuiz(Number(req.params.id), req.user));
-	} catch (error) {
-		return controllerError(res, error, 'Unable to sync the pre-test result from the quiz.');
-	}
-}
-
-async function syncPostTest(req, res) {
-	try {
-		return successResponse(res, 200, await service.syncPostTestFromQuiz(Number(req.params.id), req.user));
-	} catch (error) {
-		return controllerError(res, error, 'Unable to sync the post-test result from the quiz.');
-	}
-}
-
 async function getPracticalChecklist(req, res) {
 	try {
 		const { procedure } = matchedData(req, { locations: ['query'] }) || {};
@@ -155,8 +139,6 @@ module.exports = {
 	setChecklistItems,
 	addEvidence,
 	setPracticalResult,
-	syncPreTest,
-	syncPostTest,
 	getPracticalChecklist,
 	submitPracticalEvaluation,
 	getCertificateEligibility,

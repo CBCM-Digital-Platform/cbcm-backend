@@ -6,11 +6,10 @@ const repository = require('../../src/repositories/exams.repository');
 const service = require('../../src/services/exam-management.service');
 
 const exam = {
-	id: 12, title: 'Exam', description: null, stage: 'POST_TEST', cycle_id: 1, thematic_area_id: 7,
-	version: 1, total_questions: 1, total_marks: 1, is_published: true, is_authorized: true,
+	id: 12, title: 'Exam', description: null, cycle_id: 1, thematic_area_id: 7,
 	cycle: { id: 1, name: 'Cycle 1', status: 'active' },
 	thematicArea: { id: 7, code: 'FP', name: 'Family Planning' },
-	questions: [{ id: 101, question_text: 'Question', question_type: 'single_choice', marks: 1, order_number: 1, options: [{ id: 1001, option_label: 'A', option_text: 'Option A', is_correct: true }] }],
+	questionSets: [{ id: 4, stage: 'POST_TEST', version: 1, total_questions: 1, total_marks: 1, is_published: true, is_authorized: true, questions: [{ id: 101, question_text: 'Question', question_type: 'single_choice', marks: 1, order_number: 1, options: [{ id: 1001, option_label: 'A', option_text: 'Option A', is_correct: true }] }] }],
 };
 
 function stubRepository({ exams = [exam], detail = exam, assignment = { id: 3 } } = {}) {
@@ -47,8 +46,9 @@ test('authorized management detail returns ordered safe options without answer f
 	const state = stubRepository();
 	try {
 		const result = await service.getExam(12, { id: 1, role: 'admin' });
-		assert.equal(result.questions[0].options[0].label, 'A');
-		assert.equal(Object.hasOwn(result.questions[0].options[0], 'is_correct'), false);
+		assert.equal(result.questionSets[0].questions[0].options[0].label, 'A');
+		assert.equal(Object.hasOwn(result.questionSets[0].questions[0].options[0], 'is_correct'), false);
+		assert.equal(Object.hasOwn(result, 'stage'), false);
 	} finally { Object.assign(repository, state.originals); }
 });
 

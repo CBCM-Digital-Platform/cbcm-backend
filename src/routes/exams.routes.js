@@ -6,6 +6,7 @@ const { uploadExamCsvFile } = require('../middlewares/upload.middleware');
 const { parseExamImportMetadata } = require('../validators/exam-import.validator');
 const { parseExamQuestionsQuery } = require('../validators/exam-import.validator');
 const { parseId } = require('../validators/messaging.validator');
+const { parseExamSubmission } = require('../validators/exam-submission.validator');
 const Role = require('../enums/role.enum');
 const controller = require('../controllers/exams.controller');
 
@@ -38,12 +39,24 @@ function validateExamId(req, res, next) {
 	}
 }
 
+function validateSubmission(req, res, next) {
+	try {
+		req.examSubmission = parseExamSubmission(req.body || {});
+		return next();
+	} catch (error) { return next(error); }
+}
+
 router.use(authenticate);
 router.post('/import', requireRole(SYSTEM_ADMIN_ROLES), uploadExamCsvFile, validateMetadata, controller.importCsv);
 router.post('/:examId/publish', requireRole(SYSTEM_ADMIN_ROLES), validateExamId, controller.publish);
 router.post('/:examId/authorize', requireRole(SYSTEM_ADMIN_ROLES), validateExamId, controller.authorize);
 router.get('/', requireRole([Role.ADMIN, Role.FACILITY_ADMIN]), controller.list);
 router.get('/questions', requireRole('mentee'), validateQuestionsQuery, controller.getQuestions);
+router.get('/:examId/:stage/answer-key', requireRole([Role.ADMIN, Role.FACILITY_ADMIN, Role.MENTOR]), validateExamId, controller.answerKey);
+router.put('/:examId/:stage/answer-key', requireRole([Role.ADMIN, Role.FACILITY_ADMIN, Role.MENTOR]), validateExamId, controller.updateAnswerKey);
+router.post('/:examId/submit', requireRole('mentee'), validateExamId, validateSubmission, controller.submit);
+router.get('/:examId/my-results', requireRole('mentee'), validateExamId, controller.myResults);
+router.delete('/:examId', requireRole(Role.ADMIN), validateExamId, controller.remove);
 router.get('/:examId', requireRole([Role.ADMIN, Role.FACILITY_ADMIN, Role.MENTOR]), validateExamId, controller.get);
 
 module.exports = router;

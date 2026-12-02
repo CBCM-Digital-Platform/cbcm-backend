@@ -29,7 +29,6 @@ const isModulePublishedAndAuthorized = (module) => (
 
 const isHiddenFromMentees = (resource) => [
 	LearningMaterialCategory.FACILITATOR_GUIDE,
-	LearningMaterialCategory.ANSWER_KEY,
 ].includes(resource?.category);
 const isRequiredLearnerResource = (resource = {}) => (
 	Boolean(resource.is_required)
@@ -105,12 +104,27 @@ async function isMenteeAssignmentAuthorized(assignment, resource, menteeId = ass
 			thematicAreaId: resource.thematic_area_id,
 		});
 	}
-	if (!assignment || !['active', 'completed'].includes(assignment.assignment_status)
-		|| assignment.revoked_at) return false;
-	// The active resource assignment is the mentee's access grant. The mentor's
-	// module permission is required when assigning/revoking resources, but it is
-	// not a separate permission the mentee must retain to consume an assignment.
-	return true;
+	if (assignment && ['active', 'completed'].includes(assignment.assignment_status)
+		&& !assignment.revoked_at) {
+		if (assignment.module_access_progress_id) {
+			const grantIsActive = await require('../repositories/learning.repository').isActiveModuleAccessProgress({
+				progressId: assignment.module_access_progress_id,
+				menteeId,
+				moduleId: resource.module_id,
+				cycleId: assignment.cycle_id,
+			});
+			if (grantIsActive) return true;
+		} else {
+			return true;
+		}
+	}
+	if (!assignment && resource.module_id) {
+		return (await require('../repositories/learning.repository').listActiveModuleAssignments({
+			menteeId,
+			moduleId: resource.module_id,
+		})).length > 0;
+	}
+	return false;
 }
 
 async function findResourceAssignment(resourceId, menteeId) {
@@ -209,11 +223,7 @@ async function createResource(body, actor) {
 		);
 	}
 
-	await assertModuleAndScope({
-		moduleId: payload.module_id,
-		thematicAreaId: payload.thematic_area_id,
-		actor,
-	});
+	if (payload.module_id) await assertModuleAndScope({ moduleId: payload.module_id, thematicAreaId: payload.thematic_area_id, actor });
 
 	await assertFileAndTypeMatch({
 		fileId: payload.file_id,
@@ -229,7 +239,6 @@ async function createResource(body, actor) {
 			file_id: payload.file_id,
 			url: payload.url || null,
 			category: payload.category,
-			examination_stage: payload.examination_stage,
 			is_required: payload.is_required,
 			created_by: actor.id,
 			updated_by: actor.id,
@@ -307,10 +316,8 @@ async function listResources(query, actor) {
 		where.type = parsed.type;
 	}
 	if (parsed.category !== undefined) where.category = parsed.category;
-	if (parsed.examination_stage !== undefined) where.examination_stage = parsed.examination_stage;
 
 	let moduleWhere;
-	let answerKeyModuleIds = [];
 	if (isSystemAdmin(role)) {
 		// System admin can see all matching resources
 	} else if (isFacilityAdmin(role)) {
@@ -342,12 +349,7 @@ async function listResources(query, actor) {
 			where.thematic_area_id = { [Op.in]: accessibleThematicAreaIds };
 		}
 		where.module_id = where.module_id || { [Op.ne]: null };
-		moduleWhere = {
-			thematic_area_id: { [Op.in]: accessibleThematicAreaIds },
-			status: 'published',
-			is_published: true,
-			is_authorized: true,
-		};
+		moduleWhere = { thematic_area_id: { [Op.in]: accessibleThematicAreaIds }, status: 'published', is_published: true, is_authorized: true };
 	} else if (role === Role.MENTEE) {
 		const assignments = await models.ResourceAssignment.findAll({
 			where: { mentee_id: actor.id },
@@ -358,6 +360,28 @@ async function listResources(query, actor) {
 			if (!await isMenteeAssignmentAuthorized(assignment, resource, actor.id)) return null;
 			return Number(resource.id);
 		}))).filter(Boolean);
+		const moduleGrants = await models.LearningModuleProgress.findAll({
+			where: { mentee_id: actor.id, status: { [Op.ne]: 'access_revoked' }, cycle_id: { [Op.ne]: null } },
+			attributes: ['module_id'],
+		});
+		for (const moduleId of new Set(moduleGrants.map((grant) => Number(grant.module_id)))) {
+			const activeGrants = await require('../repositories/learning.repository').listActiveModuleAssignments({ menteeId: actor.id, moduleId });
+			if (!activeGrants.length) continue;
+			const module = await repository.getModuleById(moduleId);
+			if (!isModulePublishedAndAuthorized(module)) continue;
+			const moduleResources = await models.Resource.findAll({
+				where: {
+					module_id: moduleId,
+					thematic_area_id: module.thematic_area_id,
+					[Op.or]: [
+						{ category: null },
+						{ category: { [Op.ne]: LearningMaterialCategory.FACILITATOR_GUIDE } },
+					],
+				},
+				attributes: ['id'],
+			});
+			authorizedResourceIds.push(...moduleResources.map((resource) => Number(resource.id)));
+		}
 		const thematicAreaAssignments = await models.Assignment.findAll({
 			where: {
 				mentee_id: actor.id,
@@ -410,7 +434,6 @@ async function listResources(query, actor) {
 		moduleWhere,
 		requireModule: role === Role.MENTOR,
 	});
-
 	const visibleRows = role === Role.MENTOR
 		? rows.filter((resource) => {
 			if (!resource.thematic_area_id) return false;
@@ -715,7 +738,36 @@ async function completeMyResourceAssignment(resourceId, actor) {
 	}
 	const resource = await repository.findById(resourceId);
 	if (!resource) throw new AppError('Resource not found.', 404, 'NOT_FOUND');
-	const assignment = await findResourceAssignment(resourceId, actor.id);
+	let assignment = await findResourceAssignment(resourceId, actor.id);
+	if ((!assignment || !['active', 'completed'].includes(assignment.assignment_status) || assignment.revoked_at)
+		&& resource.module_id) {
+		const grants = await require('../repositories/learning.repository').listActiveModuleAssignments({
+			menteeId: actor.id,
+			moduleId: resource.module_id,
+		});
+		const grant = grants[0];
+		if (grant && !isHiddenFromMentees(resource)) {
+			const context = await learningResourceProgress.resolveContext({
+				menteeId: actor.id,
+				module: await repository.getModuleById(resource.module_id),
+				cycleId: grant.cycle_id,
+			});
+			assignment = await sequelize.transaction((transaction) => models.ResourceAssignment.create({
+				resource_id: resource.id,
+				mentor_id: grant.assigned_by,
+				mentee_id: actor.id,
+				facility_id: context.facility_id,
+				module_id: resource.module_id,
+				module_access_progress_id: grant.id,
+				cycle_id: context.cycle_id,
+				thematic_area_id: context.thematic_area_id,
+				assignment_status: 'completed',
+				assigned_by: grant.assigned_by,
+				assigned_at: grant.assigned_at || new Date(),
+				completed_at: new Date(),
+			}, { transaction }));
+		}
+	}
 	if (!assignment || !['active', 'completed'].includes(assignment.assignment_status)
 		|| !await isMenteeAssignmentAuthorized(assignment, resource)) {
 		throw new AppError('Active resource assignment not found.', 404, 'NOT_FOUND');
