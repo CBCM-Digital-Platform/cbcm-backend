@@ -57,11 +57,19 @@ async function findLatestByMentee(menteeId, options = {}) {
 }
 
 async function findMenteeProgressHistory(menteeId, options = {}) {
-	return findMany({ mentee_id: menteeId }, { order: [['recorded_at', 'ASC']], ...options });
+	return findAll({
+		where: { mentee_id: menteeId },
+		order: [['recorded_at', 'ASC']],
+		...options,
+	});
 }
 
 async function findTrends(where, options = {}) {
-	return findMany(where, { order: [['recorded_at', 'ASC']], ...options });
+	return findAll({
+		where,
+		order: [['recorded_at', 'ASC']],
+		...options,
+	});
 }
 
 module.exports = {
