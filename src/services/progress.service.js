@@ -1,3 +1,4 @@
+
 // src/services/progress.service.js
 const { sequelize } = require('../models');
 const { Op } = require('sequelize');
@@ -13,6 +14,24 @@ function toSnapshotResponse(snapshot) {
 	return Object.fromEntries(
 		['id', ...SNAPSHOT_FIELDS, 'recorded_at'].filter((field) => value[field] !== undefined).map((field) => [field, value[field]])
 	);
+}
+
+// FIX: Normalize repository results into an array.
+// Supports both normal arrays and Sequelize { count, rows } results.
+function getSnapshotRows(result) {
+	if (Array.isArray(result)) {
+		return result;
+	}
+
+	if (result && Array.isArray(result.rows)) {
+		return result.rows;
+	}
+
+	if (result && Array.isArray(result.data)) {
+		return result.data;
+	}
+
+	return [];
 }
 
 function buildPagination(page = 1, limit = 20) {
@@ -44,7 +63,7 @@ async function listSnapshots({ page = 1, limit = 20, menteeId, facilityId, cycle
 	});
 
 	return {
-		items: rows.map(toSnapshotResponse),
+		items: getSnapshotRows(rows).map(toSnapshotResponse),
 		total: count,
 		page: pagination.page,
 		limit: pagination.limit,
@@ -125,7 +144,9 @@ async function getMenteeSnapshots(menteeId, actor) {
 		}
 	}
 
-	const snapshots = await repository.findMenteeProgressHistory(menteeId);
+	const result = await repository.findMenteeProgressHistory(menteeId);
+	const snapshots = getSnapshotRows(result);
+
 	return snapshots.map(toSnapshotResponse);
 }
 
@@ -145,7 +166,9 @@ async function getProgressSummary({ facilityId, cycleId, thematicAreaId }, actor
 	if (cycleId) where.cycle_id = cycleId;
 	if (thematicAreaId) where.thematic_area_id = thematicAreaId;
 
-	const snapshots = await repository.findMany(where);
+	const result = await repository.findMany(where);
+	const snapshots = getSnapshotRows(result);
+
 	const totalSnapshots = snapshots.length;
 	const averageScore = totalSnapshots > 0 ? snapshots.reduce((sum, s) => sum + (s.score || 0), 0) / totalSnapshots : 0;
 
@@ -178,7 +201,9 @@ async function getMenteeCompetencyBreakdown(menteeId, actor) {
 		}
 	}
 
-	const snapshots = await repository.findMenteeProgressHistory(menteeId);
+	const result = await repository.findMenteeProgressHistory(menteeId);
+	const snapshots = getSnapshotRows(result);
+
 	const latestByThematicArea = new Map();
 
 	snapshots.forEach((s) => {
@@ -261,7 +286,8 @@ async function getProgressTrends({ facilityId, cycleId, thematicAreaId, startDat
 		where.recorded_at = { ...where.recorded_at, [Op.lte]: new Date(endDate) };
 	}
 
-	const snapshots = await repository.findTrends(where);
+	const result = await repository.findTrends(where);
+	const snapshots = getSnapshotRows(result);
 
 	// Group by date and calculate averages
 	const trendsByDate = new Map();
@@ -319,7 +345,8 @@ async function getMenteeProgressTrends(menteeId, { startDate, endDate }, actor) 
 		where.recorded_at = { ...where.recorded_at, [Op.lte]: new Date(endDate) };
 	}
 
-	const snapshots = await repository.findTrends(where);
+	const result = await repository.findTrends(where);
+	const snapshots = getSnapshotRows(result);
 
 	// Group by thematic area and date
 	const trendsByThematicArea = new Map();
