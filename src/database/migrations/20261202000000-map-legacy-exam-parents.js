@@ -1,8 +1,8 @@
 'use strict';
 
 const { QueryTypes } = require('sequelize');
-const { buildParentMappingPlan } = require('./exam-redesign.helpers');
-const { ensureConcurrentIndex } = require('./exam-redesign.helpers');
+const { buildParentMappingPlan } = require('../helpers/exam-redesign.helpers');
+const { ensureConcurrentIndex } = require('../helpers/exam-redesign.helpers');
 
 const INDEX_SQL = `CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS
   uq_exams_canonical_scope ON exams (thematic_area_id, cycle_id)
