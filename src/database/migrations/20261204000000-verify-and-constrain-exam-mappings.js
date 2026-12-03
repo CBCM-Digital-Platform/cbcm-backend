@@ -1,7 +1,7 @@
 'use strict';
 
 const { QueryTypes } = require('sequelize');
-const { ensureConcurrentIndex } = require('./exam-redesign.helpers');
+const { ensureConcurrentIndex } = require('../helpers/exam-redesign.helpers');
 
 const BATCH_SIZE = 500;
 const FOREIGN_KEYS = [
