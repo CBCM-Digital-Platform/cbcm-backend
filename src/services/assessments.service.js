@@ -8,6 +8,7 @@ const CycleStatus = require('../enums/cycle-status.enum');
 const AssignmentStatus = require('../enums/assignment-status.enum');
 const repository = require('../repositories/assessments.repository');
 const assignmentsRepository = require('../repositories/assignments.repository');
+const examsRepository = require('../repositories/exams.repository');
 const progressService = require('./progress.service');
 const Role = require('../enums/role.enum');
 const { logActivity } = require('../utils/activity-logger.util');
@@ -19,8 +20,8 @@ const ASSESSMENT_FIELDS = [
 	'aggregate_score', 'feedback', 'prerequisites_met',
 	'practical_passed', 'practical_score', 'practical_assessed_by', 'practical_assessed_at',
 	'practical_feedback', 'practical_checklist_id', 'practical_checklist_version',
-	'pre_test_score', 'pre_test_passed', 'pre_test_quiz_id', 'pre_test_quiz_attempt_id', 'pre_test_synced_at',
-	'post_test_score', 'post_test_passed', 'post_test_quiz_id', 'post_test_quiz_attempt_id', 'post_test_synced_at',
+	'pre_test_score', 'pre_test_passed', 'pre_test_synced_at',
+	'post_test_score', 'post_test_passed', 'post_test_synced_at',
 	'passing_rule_id', 'passing_rule_snapshot', 'finalized_at',
 ];
 
@@ -74,6 +75,42 @@ function toAssessmentDetailResponse(assessment) {
 	}
 
 	return response;
+}
+
+async function getExamResultsForAssessment(assessment) {
+	const exam = await examsRepository.findExamByScope({
+		thematicAreaId: assessment.thematic_area_id,
+		cycleId: assessment.cycle_id,
+	});
+	if (!exam) return { pre_test: null, post_test: null };
+
+	const examRecord = exam.toJSON ? exam.toJSON() : exam;
+	const results = await examsRepository.findMenteeSubmissionResults({
+		examId: examRecord.id,
+		menteeId: assessment.mentee_id,
+	});
+	const resultByStage = new Map(results.map((result) => [result.stage, result]));
+	const summarize = (stage) => {
+		const result = resultByStage.get(stage);
+		if (!result) return null;
+		return {
+			exam_id: result.exam_id,
+			exam_title: examRecord.title,
+			question_set_id: result.question_set_id,
+			submission_id: result.submission_id,
+			submission_result_id: result.id,
+			stage: result.stage,
+			earned_marks: result.earned_marks,
+			total_marks: result.total_marks,
+			percentage: result.percentage,
+			evaluated_at: result.evaluated_at,
+		};
+	};
+
+	return {
+		pre_test: summarize('PRE_TEST'),
+		post_test: summarize('POST_TEST'),
+	};
 }
 
 function buildPagination(page = 1, limit = 20) {
@@ -170,7 +207,9 @@ async function getAssessment(id, actor) {
 		throw new AppError('You can only view assessments at your facility.', 403, 'FORBIDDEN');
 	}
 
-	return toAssessmentDetailResponse(assessment);
+	const response = toAssessmentDetailResponse(assessment);
+	response.exam_results = await getExamResultsForAssessment(assessment);
+	return response;
 }
 
 async function createAssessment(payload, actor) {
@@ -718,20 +757,34 @@ async function setPracticalResult(id, payload, actor) {
 }
 
 // ---------------------------------------------------------------------------
-// Applies a completed independent Exam POST_TEST result to the existing
-// assessment record. This deliberately does not resolve retired assessment-engine data.
-async function syncPostTestFromExam({ menteeId, cycleId, thematicAreaId, percentage, evaluatedAt }) {
-	const score = Number(percentage);
+// Applies a persisted Exam POST_TEST result to the existing assessment record.
+async function syncPostTestFromExam({ exam, submissionResult }) {
+	const examRecord = exam?.toJSON ? exam.toJSON() : exam;
+	const resultRecord = submissionResult?.toJSON ? submissionResult.toJSON() : submissionResult;
+	if (!examRecord || examRecord.id == null || examRecord.cycle_id == null || examRecord.thematic_area_id == null
+		|| !resultRecord || resultRecord.id == null || resultRecord.submission_id == null
+		|| resultRecord.exam_id == null || resultRecord.question_set_id == null || resultRecord.mentee_id == null) {
+		throw new AppError('Exam submission result is incomplete.', 400, 'INVALID_EXAM_RESULT');
+	}
+	if (resultRecord.stage !== 'POST_TEST') {
+		throw new AppError('Only POST_TEST Exam results can update theory assessment scores.', 400, 'INVALID_EXAM_STAGE');
+	}
+	if (Number(resultRecord.exam_id) !== Number(examRecord.id)) {
+		throw new AppError('Exam submission result does not belong to the supplied Exam.', 400, 'INVALID_EXAM_RESULT');
+	}
+
+	const score = Number(resultRecord.percentage);
 	if (!Number.isFinite(score) || score < 0 || score > 100) {
 		throw new AppError('Exam percentage must be between 0 and 100.', 400, 'VALIDATION_ERROR');
-	}
-	if (menteeId == null || cycleId == null || thematicAreaId == null) {
-		throw new AppError('Exam result assessment scope is incomplete.', 400, 'VALIDATION_ERROR');
 	}
 
 	return sequelize.transaction(async (transaction) => {
 		const assessments = await repository.findEligibleForExamResult(
-			{ menteeId, cycleId, thematicAreaId },
+			{
+				menteeId: resultRecord.mentee_id,
+				cycleId: examRecord.cycle_id,
+				thematicAreaId: examRecord.thematic_area_id,
+			},
 			{ transaction, lock: transaction.LOCK?.UPDATE },
 		);
 		if (!assessments.length) {
@@ -751,7 +804,7 @@ async function syncPostTestFromExam({ menteeId, cycleId, thematicAreaId, percent
 		const updateData = {
 			post_test_score: score,
 			post_test_passed: passed,
-			post_test_synced_at: evaluatedAt || new Date(),
+			post_test_synced_at: resultRecord.evaluated_at,
 			// Keep the theory compatibility fields synchronized for existing assessment consumers.
 			theory_score: score,
 			theory_passed: passed,
@@ -763,7 +816,14 @@ async function syncPostTestFromExam({ menteeId, cycleId, thematicAreaId, percent
 			transaction,
 		});
 		if (!updated) return { synced: false, reason: 'Assessment is no longer eligible for Exam result synchronization.' };
-		return { synced: true, assessmentId: assessment.id, score, passed };
+		return {
+			synced: true,
+			assessmentId: assessment.id,
+			examId: examRecord.id,
+			examSubmissionResultId: resultRecord.id,
+			score,
+			passed,
+		};
 	});
 }
 
@@ -790,10 +850,10 @@ async function getCertificateEligibility(assessmentId, actor) {
 		throw new AppError('No active passing rule is configured for this assessment scope. Please contact an administrator.', 422, 'NO_ACTIVE_PASSING_RULE');
 	}
 	const thresholds = passingRulesService.ruleThresholds(passingRule);
+	const examResults = await getExamResultsForAssessment(assessment);
 
 	// Pre-test is diagnostic/informational and is not a certificate
-	// requirement. Use only assessment-level stored data; no retired Quiz
-	// attempt fallback is consulted.
+	// requirement. Use only assessment-level stored data.
 	const preTestScore = assessment.pre_test_score ?? null;
 	const preTestCompleted = preTestScore !== null && preTestScore !== undefined;
 	const preTestStatus = !preTestCompleted ? 'pending' : preTestScore >= thresholds.pre_test ? 'passed' : 'failed';
@@ -838,16 +898,14 @@ async function getCertificateEligibility(assessmentId, actor) {
 		status: preTestStatus,
 		informational: true,
 		required_for_certificate: false,
-		quiz_id: assessment.pre_test_quiz_id ?? null,
-		quiz_attempt_id: assessment.pre_test_quiz_attempt_id ?? null,
+		exam_result: examResults.pre_test,
 	};
 	const postTestComponent = {
 		score: postTestScore,
 		minimum_score: thresholds.post_test,
 		status: postTestStatus,
 		required_for_certificate: true,
-		quiz_id: assessment.post_test_quiz_id ?? null,
-		quiz_attempt_id: assessment.post_test_quiz_attempt_id ?? null,
+		exam_result: examResults.post_test,
 	};
 	const practicalComponent = {
 		score: assessment.practical_score,

@@ -39,11 +39,21 @@ describe('Swagger / OpenAPI Configuration Validation', () => {
 		assert.equal(userGuidesTag.description, 'User guide management (Facility Admin only)');
 	});
 
-	it('documents cycle-scoped mentor module access endpoints', () => {
+	it('documents mentor-to-mentee module access and progress endpoints', () => {
 		const { swaggerSpec } = require('../../src/config/swagger');
 		assert.ok(swaggerSpec.paths['/api/v1/learning/modules/{moduleId}/mentees/{menteeId}/access']);
 		assert.ok(swaggerSpec.paths['/api/v1/learning/modules/{moduleId}/mentees/{menteeId}/access'].post);
 		assert.ok(swaggerSpec.paths['/api/v1/learning/modules/{moduleId}/mentees/{menteeId}/access'].delete);
+		assert.ok(swaggerSpec.paths['/api/v1/learning/modules/{moduleId}/mentees'].get);
+		assert.ok(swaggerSpec.paths['/api/v1/learning/mentees/{menteeId}/modules'].get);
+		assert.equal(
+			swaggerSpec.paths['/api/v1/learning/modules/{moduleId}/mentees'].get.responses['200'].content['application/json'].schema.properties.data.items.$ref,
+			'#/components/schemas/LearningModuleProgress',
+		);
+		assert.equal(
+			swaggerSpec.paths['/api/v1/learning/mentees/{menteeId}/modules'].get.responses['200'].content['application/json'].schema.properties.data.items.$ref,
+			'#/components/schemas/LearningModuleProgress',
+		);
 		assert.equal(swaggerSpec.paths['/api/v1/learning/modules/{moduleId}/assignments'], undefined);
 		assert.equal(swaggerSpec.paths['/api/v1/learning/modules/{moduleId}/mentees/{menteeId}/assignment'], undefined);
 	});
@@ -59,6 +69,7 @@ describe('Swagger / OpenAPI Configuration Validation', () => {
 		assert.equal(mainSpecScript.status, 200);
 		assert.match(mainSpecScript.text, /\/api\/v1\/exams\/\{examId\}\/submit/);
 		assert.match(mainSpecScript.text, /\/api\/v1\/learning\/modules\/\{moduleId\}\/mentees/);
+		assert.doesNotMatch(mainSpecScript.text, /\/api\/v1\/learning\/[^"]*quiz/i);
 	});
 
 	it('should resolve all internal $ref references within openapi.yaml', () => {

@@ -29,6 +29,13 @@ describe('Dedicated Exam Swagger documentation', () => {
   it('keeps the main API documentation free of retired Quiz paths', () => {
     const doc = yaml.load(fs.readFileSync(legacySpecPath, 'utf8'));
     assert.equal(Object.keys(doc.paths).some((path) => path.toLowerCase().includes('quiz')), false);
+    assert.equal(doc.tags.some((tag) => /quiz|answer key/i.test(tag.name)), false);
+    assert.equal(Object.keys(doc.components.schemas).some((name) => /quiz/i.test(name)), false);
+    assert.equal(Object.keys(doc.components.parameters).some((name) => /quiz/i.test(name)), false);
+    const eligibilityComponent = doc.components.schemas.AssessmentEligibilityComponent;
+    assert.equal(eligibilityComponent.properties.quiz_id, undefined);
+    assert.equal(eligibilityComponent.properties.quiz_attempt_id, undefined);
+    assert.ok(eligibilityComponent.properties.exam_result);
   });
 
   it('serves the combined application Swagger UI with Exam documentation', async () => {
@@ -44,6 +51,9 @@ describe('Dedicated Exam Swagger documentation', () => {
     assert.ok(swaggerSpec.paths['/api/v1/exams/import']);
     assert.ok(swaggerSpec.paths['/api/v1/exams/{examId}/submit']);
     assert.equal(Object.keys(swaggerSpec.paths).some((path) => path.toLowerCase().includes('quiz')), false);
+    assert.equal(swaggerSpec.tags.some((tag) => /quiz|answer key/i.test(tag.name)), false);
+    assert.equal(Object.keys(swaggerSpec.components.schemas).some((name) => /quiz/i.test(name)), false);
+    assert.equal(Object.keys(swaggerSpec.components.parameters).some((name) => /quiz/i.test(name)), false);
   });
 
   it('does not register Quiz learning routes or register Quiz model/service exports', () => {
@@ -55,6 +65,8 @@ describe('Dedicated Exam Swagger documentation', () => {
     assert.equal(models.QuizAttempt, undefined);
     const learningService = require('../../src/services/learning.service');
     assert.equal(Object.keys(learningService).some((name) => /quiz/i.test(name)), false);
+    const learningValidator = require('../../src/validators/learning.validator');
+    assert.equal(Object.keys(learningValidator).some((name) => /quiz|question|option/i.test(name)), false);
     const assessmentsService = require('../../src/services/assessments.service');
     assert.equal(assessmentsService.syncPostTestFromQuiz, undefined);
     assert.equal(assessmentsService.syncPreTestFromQuiz, undefined);

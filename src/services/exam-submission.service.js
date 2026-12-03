@@ -68,7 +68,7 @@ async function submitExam({ examId, actor, submission }) {
 				question_id: answer.questionId,
 				selected_option_id: answer.optionId,
 			})), transaction);
-			await repository.createSubmissionResult({
+			const submissionResult = await repository.createSubmissionResult({
 				submission_id: record.id,
 				exam_id: examId,
 				question_set_id: questionSet.id,
@@ -80,23 +80,21 @@ async function submitExam({ examId, actor, submission }) {
 				passed: questionSet.pass_percentage == null ? false : percentage >= Number(questionSet.pass_percentage),
 				evaluated_at: submittedAt,
 			}, transaction);
-			return { examId, stage: submission.stage, earnedMarks: score.earnedMarks, totalMarks: score.totalMarks, percentage, submittedAt };
+			return {
+				response: { examId, stage: submission.stage, earnedMarks: score.earnedMarks, totalMarks: score.totalMarks, percentage, submittedAt },
+				submissionResult,
+			};
 		});
+		const { response, submissionResult } = result;
 		if (submission.stage === 'POST_TEST') {
 			try {
 				const assessmentsService = require('./assessments.service');
-				await assessmentsService.syncPostTestFromExam({
-					menteeId: actor.id,
-					cycleId: exam.cycle_id,
-					thematicAreaId: exam.thematic_area_id,
-					percentage,
-					evaluatedAt: submittedAt,
-				});
+				await assessmentsService.syncPostTestFromExam({ exam, submissionResult });
 			} catch (syncError) {
 				console.error(`Assessment auto-sync after Exam ${examId} POST_TEST submission failed:`, syncError.message);
 			}
 		}
-		return result;
+		return response;
 	} catch (error) {
 		if (error instanceof AppError) throw error;
 		if (alreadySubmitted(error)) throw new AppError('You have already submitted this examination stage.', 409, 'EXAM_ALREADY_SUBMITTED');
