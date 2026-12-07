@@ -34,7 +34,11 @@ async function loadDocumentFileBuffer(fileId) {
 	if (!file) {
 		throw new AppError('The document file was not found.', 404, 'FILE_NOT_FOUND');
 	}
-	const opened = await storage.getStorageProvider().open(file.storage_key);
+	const provider = storage.getStorageProviderForRecord(file);
+	const opened = await provider.open(file.storage_key, {
+		resourceType: file.cloudinary_resource_type ?? file.cloudinaryResourceType ?? null,
+		format: file.cloudinary_format ?? file.cloudinaryFormat ?? null,
+	});
 	const buffer = await streamToBuffer(opened.stream);
 	return { buffer, mimeType: file.mime_type, file };
 }

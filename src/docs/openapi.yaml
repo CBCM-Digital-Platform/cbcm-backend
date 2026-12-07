@@ -3028,6 +3028,12 @@ components:
         context:
           type: string
           example: resource
+        storageProvider:
+          type: string
+          enum: [local, s3, cloudinary]
+          nullable: true
+          description: Storage backend that holds the file bytes. Null only for legacy records.
+          example: cloudinary
         mimeType:
           type: string
           example: application/pdf
@@ -7764,7 +7770,10 @@ paths:
       summary: Upload a file
       description: >
         Upload a PDF, PPT, PPTX, audio, or video file using multipart/form-data.
-        The file is validated by its signature and size limit. To create a
+        The file is validated by its signature and size limit. Files are stored
+        through the configured storage provider (local, S3, or Cloudinary);
+        when Cloudinary is configured the effective limit is
+        CLOUDINARY_MAX_FILE_SIZE_MB. To create a
         learning material, use the returned file ID in POST /api/v1/resources
         and provide the category and optional learning module association.
       tags:
