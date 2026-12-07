@@ -1071,7 +1071,7 @@ components:
           example: 12
         type:
           type: string
-          description: Current event types include message_received, learning_module_published, learning_module_assigned, and quiz_result_finalized.
+          description: Current event types include message_received, learning_module_published, and learning_module_assigned.
           example: message_received
         title:
           type: string
@@ -1253,11 +1253,31 @@ components:
           type: string
           format: date-time
           nullable: true
+        mentee:
+          type: object
+          nullable: true
+          properties:
+            id:
+              type: integer
+            fullName:
+              type: string
+              nullable: true
+            email:
+              type: string
+              nullable: true
+        module:
+          allOf:
+            - $ref: '#/components/schemas/LearningModule'
+          nullable: true
         completedAt:
           type: string
           format: date-time
           nullable: true
         startedAt:
+          type: string
+          format: date-time
+          nullable: true
+        lastAccessedAt:
           type: string
           format: date-time
           nullable: true
@@ -1336,32 +1356,6 @@ components:
         startedAt: '2026-10-08T10:00:00.000Z'
         lastAccessedAt: '2026-10-11T08:30:00.000Z'
         completedAt: null
-    QuizOption:
-      type: object
-      required:
-        - id
-        - text
-      properties:
-        id:
-          type: integer
-          example: 11
-        text:
-          type: string
-          example: Wash hands before touching the patient.
-        isCorrect:
-          type: boolean
-          example: true
-        orderNumber:
-          type: integer
-          example: 1
-        createdAt:
-          type: string
-          format: date-time
-          nullable: true
-        updatedAt:
-          type: string
-          format: date-time
-          nullable: true
     LearningOptionWrite:
       type: object
       required:
@@ -1380,215 +1374,6 @@ components:
         orderNumber:
           type: integer
           example: 0
-    QuizQuestion:
-      type: object
-      required:
-        - id
-        - prompt
-      properties:
-        id:
-          type: integer
-          example: 9
-        prompt:
-          type: string
-          example: Which step is most important before examining a patient?
-        questionType:
-          type: string
-          example: single_choice
-        clinicalContext:
-          type: string
-          nullable: true
-          example: ANC consultation room
-        points:
-          type: number
-          example: 2
-        explanation:
-          type: string
-          nullable: true
-          example: Hand hygiene reduces transmission risk.
-        orderNumber:
-          type: integer
-          example: 1
-        options:
-          type: array
-          items:
-            $ref: '#/components/schemas/QuizOption'
-    LearningQuizQuestionWrite:
-      type: object
-      required:
-        - prompt
-      properties:
-        prompt:
-          type: string
-          example: Which action is the first priority?
-        questionType:
-          type: string
-          example: single_choice
-        clinicalContext:
-          type: string
-          nullable: true
-          example: Labor ward
-        points:
-          type: number
-          example: 1
-        explanation:
-          type: string
-          nullable: true
-          example: Emergency assessment comes first.
-        orderNumber:
-          type: integer
-          example: 0
-        correctAnswer:
-          type: string
-          enum: [A, B, C, D]
-          example: B
-          description: Letter of the correct choice when using choices A-D.
-        choices:
-          type: object
-          description: A, B, C, and D answer texts. Stored as existing quiz options (A=0, B=1, C=2, D=3).
-          properties:
-            A:
-              type: string
-              example: Delay evaluation
-            B:
-              type: string
-              example: Start emergency assessment
-            C:
-              type: string
-              example: Discharge immediately
-            D:
-              type: string
-              example: Wait for lab results
-          example:
-            A: Delay evaluation
-            B: Start emergency assessment
-            C: Discharge immediately
-            D: Wait for lab results
-        options:
-          type: array
-          description: Alternative to choices. Use label A-D or isCorrect on each option.
-          items:
-            type: object
-            required: [text]
-            properties:
-              text:
-                type: string
-                example: Start emergency assessment
-              isCorrect:
-                type: boolean
-                example: true
-              label:
-                type: string
-                enum: [A, B, C, D]
-                example: B
-              orderNumber:
-                type: integer
-                example: 1
-      example:
-        prompt: Which action is the first priority?
-        questionType: single_choice
-        clinicalContext: Labor ward
-        points: 1
-        explanation: Emergency assessment comes first.
-        orderNumber: 0
-        choices:
-          A: Delay evaluation
-          B: Start emergency assessment
-          C: Discharge immediately
-          D: Wait for lab results
-        correctAnswer: B
-    LearningQuizWrite:
-      type: object
-      required:
-        - title
-      properties:
-        title:
-          type: string
-          example: Family Planning pre-test
-        description:
-          type: string
-          nullable: true
-          example: Pre-test quiz for the family planning thematic area.
-        assessmentStage:
-          type: string
-          enum: [PRETEST, POST_TEST]
-          example: PRETEST
-          description: Explicit quiz stage. Pre-test and post-test quizzes may coexist for the same thematic area.
-        passScore:
-          type: number
-          example: 70
-        timeLimitMinutes:
-          type: integer
-          example: 15
-        attemptLimit:
-          type: integer
-          example: 1
-        isPublished:
-          type: boolean
-          example: true
-        isAuthorized:
-          type: boolean
-          example: true
-        questions:
-          type: array
-          items:
-            $ref: '#/components/schemas/LearningQuizQuestionWrite'
-      example:
-        title: Family Planning pre-test
-        description: Pre-test quiz for the family planning thematic area.
-        assessmentStage: PRETEST
-        passScore: 70
-        timeLimitMinutes: 15
-        attemptLimit: 1
-        isPublished: true
-        isAuthorized: true
-    Quiz:
-      type: object
-      required:
-        - id
-        - moduleId
-        - title
-      properties:
-        id:
-          type: integer
-          example: 4
-        moduleId:
-          type: integer
-          example: 1
-        title:
-          type: string
-          example: Infection prevention knowledge check
-        description:
-          type: string
-          nullable: true
-          example: Short assessment for the infection prevention module.
-        passScore:
-          type: number
-          example: 70
-        timeLimitMinutes:
-          type: integer
-          example: 15
-        attemptLimit:
-          type: integer
-          example: 1
-        isPublished:
-          type: boolean
-          example: true
-        isAuthorized:
-          type: boolean
-          description: Administrator approval, independent of publication.
-          example: true
-        createdBy:
-          type: integer
-          nullable: true
-        createdAt:
-          type: string
-          format: date-time
-          nullable: true
-        updatedAt:
-          type: string
-          format: date-time
-          nullable: true
     ExamImportRequest:
       type: object
       required: [title, stage, thematic_area_id, cycle_id, file]
@@ -1734,120 +1519,6 @@ components:
                             id: { type: integer, example: 1001 }
                             label: { type: string, enum: [A, B, C, D], example: A }
                             text: { type: string, example: Implant }
-    QuizAttempt:
-      type: object
-      properties:
-        id:
-          type: integer
-          example: 20
-        quizId:
-          type: integer
-          example: 4
-        menteeId:
-          type: integer
-          example: 42
-        attemptNumber:
-          type: integer
-          example: 1
-        score:
-          type: number
-          example: 80
-        passed:
-          type: boolean
-          example: true
-        status:
-          type: string
-          enum:
-            - in_progress
-            - submitted
-            - completed
-          example: completed
-        startedAt:
-          type: string
-          format: date-time
-          nullable: true
-        completedAt:
-          type: string
-          format: date-time
-          nullable: true
-    QuizAnswerSubmission:
-      type: object
-      required:
-        - questionId
-      properties:
-        questionId:
-          type: integer
-          example: 9
-        selectedOptionId:
-          type: integer
-          nullable: true
-          example: 11
-        selectedOptionIds:
-          type: array
-          nullable: true
-          items:
-            type: integer
-          example:
-            - 11
-            - 12
-    QuizSubmissionRequest:
-      type: object
-      required:
-        - answers
-      properties:
-        answers:
-          type: array
-          items:
-            $ref: '#/components/schemas/QuizAnswerSubmission'
-      example:
-        answers:
-          - questionId: 9
-            selectedOptionId: 11
-          - questionId: 10
-            selectedOptionId: 15
-    QuizResult:
-      type: object
-      properties:
-        id:
-          type: integer
-          example: 20
-        quizId:
-          type: integer
-          example: 4
-        menteeId:
-          type: integer
-          example: 42
-        score:
-          type: number
-          example: 80
-        passed:
-          type: boolean
-          example: true
-        status:
-          type: string
-          example: completed
-        attemptNumber:
-          type: integer
-          example: 1
-        startedAt:
-          type: string
-          format: date-time
-          nullable: true
-        completedAt:
-          type: string
-          format: date-time
-          nullable: true
-      example:
-        id: 20
-        quizId: 4
-        menteeId: 42
-        score: 80
-        passed: true
-        status: completed
-        attemptNumber: 1
-        startedAt: '2026-10-11T09:15:00.000Z'
-        completedAt: '2026-10-11T09:17:30.000Z'
-
     ThematicArea:
       type: object
       properties:
@@ -2484,23 +2155,6 @@ components:
                 type: string
                 example: 'Available mentor in facility'
 
-    SubmitQuizRequest:
-      type: object
-      required:
-        - answers
-      properties:
-        answers:
-          type: array
-          items:
-            $ref: '#/components/schemas/QuizAnswerSubmission'
-    QuizResultResponse:
-      type: object
-      properties:
-        success:
-          type: boolean
-          example: true
-        data:
-          $ref: '#/components/schemas/QuizResult'
     ThematicAreaResponse:
       type: object
       properties:
@@ -3318,12 +2972,12 @@ components:
           type: number
           minimum: 0
           maximum: 100
-          description: Minimum pre-test (PRETEST quiz) score required to pass.
+          description: Minimum pre-test score required to pass.
         post_test_threshold:
           type: number
           minimum: 0
           maximum: 100
-          description: Minimum post-test (POST_TEST quiz) score required to pass.
+          description: Minimum post-test score required to pass.
         practical_threshold:
           type: integer
           minimum: 1
@@ -3348,21 +3002,6 @@ components:
         post_test_threshold: { type: number, minimum: 0, maximum: 100 }
         practical_threshold: { type: integer, minimum: 1, maximum: 5 }
         is_active: { type: boolean }
-    AssessmentQuizSyncResponse:
-      type: object
-      description: Result of synchronizing a pre-test or post-test score from a completed quiz attempt.
-      properties:
-        synced: { type: boolean }
-        stage:
-          type: string
-          enum: [PRETEST, POST_TEST]
-        score: { type: number }
-        passed: { type: boolean }
-        quiz_id: { type: integer }
-        quiz_attempt_id: { type: integer }
-        attempt_number: { type: integer, nullable: true }
-        completed_at: { type: string, format: date-time, nullable: true }
-        reason: { type: string, description: 'Present when synced is false.' }
     AssessmentEligibilityResponse:
       type: object
       description: >-
@@ -3419,8 +3058,20 @@ components:
         required_for_certificate:
           type: boolean
           description: False for pre-test; true for post-test and practical.
-        quiz_id: { type: integer, nullable: true }
-        quiz_attempt_id: { type: integer, nullable: true }
+        exam_result:
+          type: object
+          nullable: true
+          properties:
+            exam_id: { type: integer }
+            exam_title: { type: string }
+            question_set_id: { type: integer }
+            submission_id: { type: integer }
+            submission_result_id: { type: integer }
+            stage: { type: string, enum: [PRE_TEST, POST_TEST] }
+            earned_marks: { type: number }
+            total_marks: { type: number }
+            percentage: { type: number }
+            evaluated_at: { type: string, format: date-time }
         checklist_id: { type: integer, nullable: true }
         checklist_version: { type: integer, nullable: true }
     CreateGuideRequest:
@@ -3718,13 +3369,6 @@ components:
       schema:
         type: integer
         minimum: 1
-    QuizId:
-      name: quizId
-      in: path
-      required: true
-      schema:
-        type: integer
-        minimum: 1
     MentorId:
       name: mentorId
       in: path
@@ -3922,18 +3566,10 @@ tags:
     description: Retrieve learning modules and module availability for authenticated users.
   - name: Learning Content Management
     description: Create, update, and delete learning modules and content.
-  - name: Quiz Retrieval
-    description: Retrieve quizzes available to the authenticated mentee.
-  - name: Quiz Question Management
-    description: Create and manage quizzes, questions, and answer options.
+  - name: Mentor-to-Mentee Learning Module Assignment
+    description: Grant, revoke, and review mentee access and learning progress for modules.
   - name: Module Completion
     description: Track learning content progress and confirm module completion.
-  - name: Quiz Attempt Management
-    description: Start quiz attempts and submit answers.
-  - name: Quiz Results & History
-    description: Retrieve quiz results and attempt history.
-  - name: Answer Key
-    description: Retrieve quiz answer keys for authorized users.
   - name: Exams
     description: Examination import and question retrieval for PRE_TEST and POST_TEST stages.
   - name: Notifications
@@ -5857,7 +5493,7 @@ paths:
     post:
       tags: [Exams]
       summary: Publish an examination
-      description: Super Admin only. Makes an imported examination published. Publication alone is not enough for mentee access; the examination must also be authorized.
+      description: Super Admin only. Publishes the latest question set for the selected PRE_TEST or POST_TEST stage. Publication alone is not enough for mentee access; the examination must also be authorized.
       operationId: publishExam
       security:
         - bearerAuth: []
@@ -5866,6 +5502,13 @@ paths:
           in: path
           required: true
           schema: { type: integer, minimum: 1 }
+        - name: stage
+          in: query
+          required: true
+          description: Examination stage to publish.
+          schema:
+            type: string
+            enum: [PRE_TEST, POST_TEST]
       responses:
         '200':
           description: Examination published successfully.
@@ -5889,7 +5532,7 @@ paths:
     post:
       tags: [Exams]
       summary: Authorize an examination
-      description: Super Admin only. Authorizes an imported examination. Mentee access requires both authorization and publication.
+      description: Super Admin only. Authorizes the latest question set for the selected PRE_TEST or POST_TEST stage. Mentee access requires both authorization and publication.
       operationId: authorizeExam
       security:
         - bearerAuth: []
@@ -5898,6 +5541,13 @@ paths:
           in: path
           required: true
           schema: { type: integer, minimum: 1 }
+        - name: stage
+          in: query
+          required: true
+          description: Examination stage to authorize.
+          schema:
+            type: string
+            enum: [PRE_TEST, POST_TEST]
       responses:
         '200':
           description: Examination authorized successfully.
@@ -6164,235 +5814,6 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
-  /api/v1/learning/thematic-areas/{thematicAreaId}/quiz:
-    parameters:
-      - $ref: '#/components/parameters/ThematicAreaId'
-    get:
-      tags: [Quiz Retrieval]
-      summary: Get the quiz owned by a thematic area
-      security:
-        - bearerAuth: []
-      responses:
-        '200': { $ref: '#/components/responses/LearningObject' }
-        '403': { $ref: '#/components/responses/Forbidden' }
-        '404': { $ref: '#/components/responses/NotFound' }
-    post:
-      tags: [Quiz Question Management]
-      summary: Create a quiz owned by a thematic area
-      description: Super Admin only. A thematic area may have multiple quizzes distinguished by assessmentStage (PRETEST / POST_TEST).
-      security:
-        - bearerAuth: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/LearningQuizWrite'
-      responses:
-        '201': { $ref: '#/components/responses/LearningCreated' }
-        '400': { $ref: '#/components/responses/BadRequest' }
-        '403': { $ref: '#/components/responses/Forbidden' }
-        '409': { $ref: '#/components/responses/Conflict' }
-  /api/v1/learning/modules/{moduleId}/quizzes:
-    parameters:
-      - $ref: '#/components/parameters/ModuleId'
-    get:
-      tags: [Quiz Retrieval]
-      summary: Get the quiz for a module
-      description: For mentees, eligibility uses Resource-based progress for cycleId. If omitted, the cycle is inferred only when exactly one valid assignment context exists; multiple contexts return 400. Incomplete or unconfirmed Resource progress returns 409. Administrator and mentor behavior is unchanged.
-      parameters:
-        - $ref: '#/components/parameters/CycleIdQuery'
-      security:
-        - bearerAuth: []
-      responses:
-        '200':
-          $ref: '#/components/responses/LearningObject'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '409':
-          $ref: '#/components/responses/Conflict'
-    post:
-      tags: [Quiz Question Management]
-      summary: Create a quiz for a module
-      description: Super Admin only. Facility Admins and mentors cannot create quizzes.
-      security:
-        - bearerAuth: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [title, assessmentStage]
-              properties:
-                title:
-                  type: string
-                description:
-                  type: string
-                  nullable: true
-                assessmentStage:
-                  type: string
-                  enum: [PRETEST, POST_TEST]
-                  description: Required stage for this examination quiz.
-                passScore:
-                  type: number
-                  minimum: 0
-                timeLimitMinutes:
-                  type: integer
-                  minimum: 0
-                attemptLimit:
-                  type: integer
-                  minimum: 0
-                isPublished:
-                  type: boolean
-                isAuthorized:
-                  type: boolean
-                questions:
-                  type: array
-                  description: Optional questions with A-D choices. Existing question and option endpoints remain available.
-                  items:
-                    type: object
-                    required: [prompt]
-                    properties:
-                      prompt:
-                        type: string
-                      questionType:
-                        type: string
-                      clinicalContext:
-                        type: string
-                        nullable: true
-                      points:
-                        type: number
-                      explanation:
-                        type: string
-                        nullable: true
-                      orderNumber:
-                        type: integer
-                      correctAnswer:
-                        type: string
-                        enum: [A, B, C, D]
-                      options:
-                        type: array
-                        items:
-                          type: object
-                          required: [text]
-                          properties:
-                            text:
-                              type: string
-                            isCorrect:
-                              type: boolean
-                            label:
-                              type: string
-                              enum: [A, B, C, D]
-                            orderNumber:
-                              type: integer
-                      choices:
-                        type: object
-                        properties:
-                          A:
-                            type: string
-                          B:
-                            type: string
-                          C:
-                            type: string
-                          D:
-                            type: string
-            example:
-              title: Maternal health knowledge check
-              description: Post-module quiz
-              passScore: 70
-              timeLimitMinutes: 20
-              attemptLimit: 2
-              isPublished: false
-              isAuthorized: false
-              questions:
-                - prompt: Which action is the first priority?
-                  choices:
-                    A: Delay evaluation
-                    B: Start emergency assessment
-                    C: Discharge immediately
-                    D: Wait for lab results
-                  correctAnswer: B
-      responses:
-        '201':
-          $ref: '#/components/responses/LearningCreated'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
-  /api/v1/learning/quizzes/{quizId}:
-    parameters:
-      - $ref: '#/components/parameters/QuizId'
-    get:
-      tags: [Quiz Retrieval]
-      summary: Get a quiz for the authenticated mentee
-      description: Mentee only. Eligibility uses Resource-based progress for cycleId. If omitted, the cycle is inferred only when exactly one valid assignment context exists; multiple contexts return 400, while incomplete or unconfirmed Resource progress returns 409. Use question and option ids from this response when submitting answers. Correct answers are not included.
-      parameters:
-        - $ref: '#/components/parameters/CycleIdQuery'
-      security:
-        - bearerAuth: []
-      responses:
-        '200':
-          $ref: '#/components/responses/LearningObject'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '409':
-          $ref: '#/components/responses/Conflict'
-    patch:
-      tags: [Quiz Question Management]
-      summary: Partially update a quiz
-      description: Facility Admin only, limited to quizzes whose module belongs to the administrator's facility.
-      security:
-        - bearerAuth: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                title:
-                  type: string
-                description:
-                  type: string
-                  nullable: true
-                passScore:
-                  type: number
-                timeLimitMinutes:
-                  type: integer
-                attemptLimit:
-                  type: integer;[]''
-                isPublished:
-                  type: boolean
-                isAuthorized:
-                  type: boolean
-      responses:
-        '200':
-          $ref: '#/components/responses/LearningObject'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
   /api/v1/learning/my/modules:
     get:
       tags: [Learning Modules]
@@ -6506,84 +5927,6 @@ paths:
       summary: Confirm completion of a learning module
       security:
         - bearerAuth: []
-      responses:
-        '200':
-          $ref: '#/components/responses/LearningObject'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '409':
-          $ref: '#/components/responses/Conflict'
-  /api/v1/learning/modules/{moduleId}/quiz:
-    parameters:
-      - $ref: '#/components/parameters/ModuleId'
-    get:
-      tags: [Quiz Retrieval]
-      summary: Get the quiz for a module
-      description: Mentee eligibility uses Resource-based progress for cycleId. If omitted, the cycle is inferred only when exactly one valid assignment context exists; multiple contexts return 400, while incomplete or unconfirmed Resource progress returns 409.
-      parameters:
-        - $ref: '#/components/parameters/CycleIdQuery'
-      security:
-        - bearerAuth: []
-      responses:
-        '200':
-          $ref: '#/components/responses/LearningObject'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '409':
-          $ref: '#/components/responses/Conflict'
-  /api/v1/learning/quizzes/{quizId}/start:
-    parameters:
-      - $ref: '#/components/parameters/QuizId'
-    post:
-      tags: [Quiz Attempt Management]
-      summary: Start a quiz attempt
-      description: Eligibility is revalidated against cycleId before an attempt is created. If omitted, the cycle is inferred only when exactly one valid assignment context exists; multiple contexts return 400. Attempt limits remain global per mentee and quiz across cycles, preserving historical attempt counts.
-      parameters:
-        - $ref: '#/components/parameters/CycleIdQuery'
-      security:
-        - bearerAuth: []
-      responses:
-        '201':
-          $ref: '#/components/responses/LearningCreated'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '409':
-          $ref: '#/components/responses/Conflict'
-  /api/v1/learning/quizzes/{quizId}/submit:
-    parameters:
-      - $ref: '#/components/parameters/QuizId'
-    post:
-      tags: [Quiz Attempt Management]
-      summary: Submit answers for a quiz attempt
-      description: Submits quiz answers for an active attempt and returns the result. Eligibility is revalidated against cycleId; if omitted, the cycle is inferred only when exactly one valid assignment context exists, and multiple contexts return 400.
-      parameters:
-        - $ref: '#/components/parameters/CycleIdQuery'
-      security:
-        - bearerAuth: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/QuizSubmissionRequest'
       responses:
         '200':
           $ref: '#/components/responses/LearningObject'
@@ -6746,7 +6089,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/QuizSubmissionRequest'
+              $ref: '#/components/schemas/FindMatchesRequest'
       responses:
         '200':
           $ref: '#/components/responses/LearningObject'
@@ -6760,207 +6103,6 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
-  /api/v1/learning/quizzes/{quizId}/results:
-    parameters:
-      - $ref: '#/components/parameters/QuizId'
-    get:
-      tags: [Quiz Results & History]
-      summary: Get the authenticated mentee's quiz results
-      security:
-        - bearerAuth: []
-      responses:
-        '200':
-          $ref: '#/components/responses/LearningList'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
-  /api/v1/learning/quizzes/{quizId}/attempts:
-    parameters:
-      - $ref: '#/components/parameters/QuizId'
-    get:
-      tags: [Quiz Results & History]
-      summary: List the authenticated mentee's quiz attempts
-      security:
-        - bearerAuth: []
-      responses:
-        '200':
-          $ref: '#/components/responses/LearningList'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
-  /api/v1/learning/quizzes/{quizId}/answer-key:
-    parameters:
-      - $ref: '#/components/parameters/QuizId'
-    get:
-      tags: [Answer Key]
-      summary: Get the answer key for a quiz
-      description: Facility Admin for quizzes in their facility. Mentors can view quiz answer keys for modules in thematic areas where they have an active assignment, when the quiz/module is published and authorized. No manual permission grant is required.
-      security:
-        - bearerAuth: []
-      responses:
-        '200':
-          $ref: '#/components/responses/LearningObject'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
-  /api/v1/learning/quizzes/{quizId}/questions:
-    parameters:
-      - $ref: '#/components/parameters/QuizId'
-    get:
-      tags: [Quiz Question Management]
-      summary: List questions in a quiz
-      description: Facility Admin for quizzes in their facility. Mentors with normal authorized module access can view question and option text, but correct answers are excluded. Use the answer-key endpoint for protected correct answers.
-      security:
-        - bearerAuth: []
-      responses:
-        '200':
-          $ref: '#/components/responses/LearningList'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
-    post:
-      tags: [Quiz Question Management]
-      summary: Add a question to a quiz
-      description: Super Admin only. Include choices A-D and correctAnswer, or add options separately.
-      security:
-        - bearerAuth: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/LearningQuizQuestionWrite'
-            example:
-              prompt: Which action is the first priority?
-              questionType: single_choice
-              clinicalContext: Labor ward
-              points: 1
-              explanation: Emergency assessment comes first.
-              orderNumber: 0
-              choices:
-                A: Delay evaluation
-                B: Start emergency assessment
-                C: Discharge immediately
-                D: Wait for lab results
-              correctAnswer: B
-      responses:
-        '201':
-          $ref: '#/components/responses/LearningCreated'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
-  /api/v1/learning/quizzes/{quizId}/questions/{questionId}:
-    parameters:
-      - $ref: '#/components/parameters/QuizId'
-      - $ref: '#/components/parameters/QuestionId'
-    put:
-      tags: [Quiz Question Management]
-      summary: Replace a quiz question
-      description: Super Admin only.
-      security:
-        - bearerAuth: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/LearningQuizQuestionWrite'
-            example:
-              prompt: Which action is the first priority?
-              questionType: single_choice
-              clinicalContext: Labor ward
-              points: 1
-              explanation: Emergency assessment comes first.
-              orderNumber: 0
-              choices:
-                A: Delay evaluation
-                B: Start emergency assessment
-                C: Discharge immediately
-                D: Wait for lab results
-              correctAnswer: B
-      responses:
-        '200':
-          $ref: '#/components/responses/LearningObject'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
-    delete:
-      tags: [Quiz Question Management]
-      summary: Delete a quiz question
-      security:
-        - bearerAuth: []
-      responses:
-        '200':
-          $ref: '#/components/responses/LearningAction'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          description: Facility scope violation
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
-  /api/v1/learning/questions/{questionId}/options:
-    parameters:
-      - $ref: '#/components/parameters/QuestionId'
-    post:
-      tags: [Quiz Question Management]
-      summary: Add an answer option to a quiz question
-      description: Facility Admin only. label A-D maps to existing option order.
-      security:
-        - bearerAuth: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/LearningOptionWrite'
-      responses:
-        '201':
-          $ref: '#/components/responses/LearningCreated'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
   /api/v1/progress/mentees/{menteeId}/knowledge-snapshots:
     get:
       summary: Get a mentee's knowledge-score snapshots
@@ -7009,33 +6151,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
-          $ref: '#/components/responses/NotFound'
-  /api/v1/learning/questions/{questionId}/options/{optionId}:
-    parameters:
-      - $ref: '#/components/parameters/QuestionId'
-      - $ref: '#/components/parameters/OptionId'
-    put:
-      tags: [Quiz Question Management]
-      summary: Replace an answer option
-      description: Facility Admin only.
-      security:
-        - bearerAuth: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/LearningOptionWrite'
-      responses:
-        '200':
-          $ref: '#/components/responses/LearningObject'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
           $ref: '#/components/responses/NotFound'
   /api/v1/progress/mentees/{menteeId}/competencies:
     get:

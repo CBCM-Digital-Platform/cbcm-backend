@@ -20,6 +20,55 @@ describe('Swagger / OpenAPI Configuration Validation', () => {
 		assert.ok(doc.components.schemas, 'Specification should define component schemas');
 	});
 
+	it('documents stage-specific publication and authorization query parameters', () => {
+		const doc = yaml.load(fs.readFileSync(specPath, 'utf8'));
+		const endpoints = [
+			'/api/v1/exams/{examId}/publish',
+			'/api/v1/exams/{examId}/authorize',
+		];
+
+		for (const endpoint of endpoints) {
+			const operation = doc.paths[endpoint].post;
+			assert.equal(operation.requestBody, undefined, `${endpoint} should not define a request body`);
+			assert.deepEqual(operation.parameters.find((parameter) => parameter.name === 'stage'), {
+				name: 'stage',
+				in: 'query',
+				required: true,
+				description: endpoint.endsWith('/publish')
+					? 'Examination stage to publish.'
+					: 'Examination stage to authorize.',
+				schema: {
+					type: 'string',
+					enum: ['PRE_TEST', 'POST_TEST'],
+				},
+			});
+			assert.match(operation.description, /selected PRE_TEST or POST_TEST stage/);
+		}
+	});
+
+	it('declares bearer JWT security on protected Exam endpoints in the combined spec', () => {
+		const { swaggerSpec } = require('../../src/config/swagger');
+		assert.deepEqual(swaggerSpec.components.securitySchemes.bearerAuth, {
+			type: 'http',
+			scheme: 'bearer',
+			bearerFormat: 'JWT',
+		});
+
+		const protectedOperations = [
+			[swaggerSpec.paths['/api/v1/exams/questions'].get, 'GET questions'],
+			[swaggerSpec.paths['/api/v1/exams/import'].post, 'POST import'],
+			[swaggerSpec.paths['/api/v1/exams/{examId}/publish'].post, 'POST publish'],
+			[swaggerSpec.paths['/api/v1/exams/{examId}/authorize'].post, 'POST authorize'],
+			[swaggerSpec.paths['/api/v1/exams/{examId}/submit'].post, 'POST submit'],
+			[swaggerSpec.paths['/api/v1/exams/{examId}/my-results'].get, 'GET my results'],
+			[swaggerSpec.paths['/api/v1/exams/{examId}'].delete, 'DELETE exam'],
+		];
+
+		for (const [operation, label] of protectedOperations) {
+			assert.deepEqual(operation.security, [{ bearerAuth: [] }], `${label} should declare bearer security`);
+		}
+	});
+
 	it('should successfully require src/config/swagger without throwing exceptions', () => {
 		const { swaggerSpec } = require('../../src/config/swagger');
 		assert.ok(swaggerSpec, 'swaggerSpec should be exported');
@@ -39,11 +88,21 @@ describe('Swagger / OpenAPI Configuration Validation', () => {
 		assert.equal(userGuidesTag.description, 'User guide management (Facility Admin only)');
 	});
 
-	it('documents cycle-scoped mentor module access endpoints', () => {
+	it('documents mentor-to-mentee module access and progress endpoints', () => {
 		const { swaggerSpec } = require('../../src/config/swagger');
 		assert.ok(swaggerSpec.paths['/api/v1/learning/modules/{moduleId}/mentees/{menteeId}/access']);
 		assert.ok(swaggerSpec.paths['/api/v1/learning/modules/{moduleId}/mentees/{menteeId}/access'].post);
 		assert.ok(swaggerSpec.paths['/api/v1/learning/modules/{moduleId}/mentees/{menteeId}/access'].delete);
+		assert.ok(swaggerSpec.paths['/api/v1/learning/modules/{moduleId}/mentees'].get);
+		assert.ok(swaggerSpec.paths['/api/v1/learning/mentees/{menteeId}/modules'].get);
+		assert.equal(
+			swaggerSpec.paths['/api/v1/learning/modules/{moduleId}/mentees'].get.responses['200'].content['application/json'].schema.properties.data.items.$ref,
+			'#/components/schemas/LearningModuleProgress',
+		);
+		assert.equal(
+			swaggerSpec.paths['/api/v1/learning/mentees/{menteeId}/modules'].get.responses['200'].content['application/json'].schema.properties.data.items.$ref,
+			'#/components/schemas/LearningModuleProgress',
+		);
 		assert.equal(swaggerSpec.paths['/api/v1/learning/modules/{moduleId}/assignments'], undefined);
 		assert.equal(swaggerSpec.paths['/api/v1/learning/modules/{moduleId}/mentees/{menteeId}/assignment'], undefined);
 	});
@@ -59,6 +118,7 @@ describe('Swagger / OpenAPI Configuration Validation', () => {
 		assert.equal(mainSpecScript.status, 200);
 		assert.match(mainSpecScript.text, /\/api\/v1\/exams\/\{examId\}\/submit/);
 		assert.match(mainSpecScript.text, /\/api\/v1\/learning\/modules\/\{moduleId\}\/mentees/);
+		assert.doesNotMatch(mainSpecScript.text, /\/api\/v1\/learning\/[^"]*quiz/i);
 	});
 
 	it('should resolve all internal $ref references within openapi.yaml', () => {

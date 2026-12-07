@@ -30,8 +30,9 @@ function setup({ existing = null, examValue = exam } = {}) {
 		syncPostTestFromExam: assessmentsService.syncPostTestFromExam,
 		assertExamEligibility: examEligibilityService.assertExamEligibility,
 	};
-	const state = { answers: null, result: null, transactionStarted: false, syncCalls: [], eligibilityCalls: [], setLookups: [] };
+	const state = { answers: null, result: null, examRecord: null, transactionStarted: false, syncCalls: [], eligibilityCalls: [], setLookups: [] };
 	const baseSet = { id: 30, exam: { id: examValue.id, cycle_id: examValue.cycle_id, thematic_area_id: examValue.thematic_area_id }, version: 1, pass_percentage: examValue.pass_percentage, questions: examValue.questions };
+	state.examRecord = baseSet.exam;
 	repository.findPublishedExamForSubmission = async (examId, stage) => {
 		state.setLookups.push({ examId, stage });
 		return { ...baseSet, stage };
@@ -40,7 +41,7 @@ function setup({ existing = null, examValue = exam } = {}) {
 	repository.findSubmission = async () => existing;
 	repository.createSubmission = async (data) => ({ id: 55, ...data });
 	repository.createSubmissionAnswers = async (data) => { state.answers = data; return data; };
-	repository.createSubmissionResult = async (data) => { state.result = data; return data; };
+	repository.createSubmissionResult = async (data) => { state.result = data; return { id: 700, ...data }; };
 	models.sequelize.transaction = async (callback) => { state.transactionStarted = true; return callback({ id: 'tx' }); };
 	assessmentsService.syncPostTestFromExam = async (data) => { state.syncCalls.push(data); return { synced: true }; };
 	examEligibilityService.assertExamEligibility = async (data) => { state.eligibilityCalls.push(data); return { cycleId: data.exam.cycle_id }; };
@@ -76,6 +77,82 @@ test('submits PRE_TEST and calculates score without creating an ExamAttempt', as
 	} finally { restore(state.originals); }
 });
 
+test('submission query joins exam questions, options, and stage answer keys with correct aliases', async () => {
+	const originals = {
+		findByPk: models.Exam.findByPk,
+		findOne: models.ExamQuestionSet.findOne,
+		findAllQuestions: models.ExamQuestion.findAll,
+	};
+	let captured;
+	let questionQuery;
+	models.Exam.findByPk = async () => ({ id: 12, canonical_exam_id: null });
+	models.ExamQuestionSet.findOne = async (options) => {
+		captured = options;
+		return {
+			id: 30,
+			get: () => ({
+				id: 30,
+				exam_id: 12,
+				stage: 'PRE_TEST',
+				pass_percentage: 50,
+				exam: { id: 12, cycle_id: 3, thematic_area_id: 2 },
+			}),
+		};
+	};
+	models.ExamQuestion.findAll = async (options) => {
+		questionQuery = options;
+		return Array.from({ length: 10 }, (_, index) => ({
+			get: () => ({
+				id: index + 1,
+				marks: 1,
+				order_number: index + 1,
+				options: [{ id: index * 10 + 1 }],
+				answerKey: { correct_option_id: index * 10 + 1 },
+			}),
+		}));
+	};
+	try {
+		const result = await repository.findPublishedExamForSubmission(12, 'PRE_TEST');
+		assert.deepEqual(captured.where, {
+			exam_id: 12,
+			stage: 'PRE_TEST',
+			is_published: true,
+			is_authorized: true,
+		});
+		assert.equal(captured.include[0].model, models.Exam);
+		assert.equal(captured.include[0].as, 'exam');
+		assert.deepEqual(questionQuery.where, { question_set_id: 30 });
+		assert.equal(questionQuery.include[0].model, models.ExamOption);
+		assert.equal(questionQuery.include[0].as, 'options');
+		assert.equal(questionQuery.include[1].model, models.ExamAnswerKey);
+		assert.equal(questionQuery.include[1].as, 'answerKey');
+		assert.equal(result.questions.length, 10);
+	} finally {
+		models.Exam.findByPk = originals.findByPk;
+		models.ExamQuestionSet.findOne = originals.findOne;
+		models.ExamQuestion.findAll = originals.findAllQuestions;
+	}
+});
+
+test('accepts ten complete numeric answers and normalizes string Sequelize IDs', () => {
+	const tenQuestionSet = {
+		questions: Array.from({ length: 10 }, (_, index) => ({
+			id: String(index + 1),
+			marks: 1,
+			options: [{ id: String(index + 101) }],
+			answerKey: { correct_option_id: String(index + 101) },
+		})),
+	};
+	const answers = tenQuestionSet.questions.map((question, index) => ({
+		questionId: Number(question.id),
+		optionId: index + 101,
+	}));
+	assert.deepEqual(service.validateAnswers(tenQuestionSet, answers), {
+		earnedMarks: 10,
+		totalMarks: 10,
+	});
+});
+
 test('allows POST_TEST for the same exam and stores a separate stage result', async () => {
 	const state = setup();
 	try {
@@ -87,7 +164,26 @@ test('allows POST_TEST for the same exam and stores a separate stage result', as
 		assert.equal(state.state.result.question_set_id, 30);
 		assert.deepEqual(state.state.setLookups[0], { examId: 12, stage: 'POST_TEST' });
 		assert.equal(state.state.eligibilityCalls[0].stage, 'POST_TEST');
-		assert.deepEqual(state.state.syncCalls, [{ menteeId: actor.id, cycleId: exam.cycle_id, thematicAreaId: exam.thematic_area_id, percentage: 100, evaluatedAt: result.submittedAt }]);
+		assert.deepEqual(state.state.syncCalls, [{
+			exam: state.state.examRecord,
+			submissionResult: { id: 700, ...state.state.result },
+		}]);
+		assert.equal(state.state.syncCalls[0].submissionResult.stage, 'POST_TEST');
+		assert.equal(state.state.syncCalls[0].submissionResult.mentee_id, actor.id);
+		assert.equal(state.state.syncCalls[0].submissionResult.exam_id, state.state.examRecord.id);
+		assert.equal(state.state.syncCalls[0].submissionResult.question_set_id, 30);
+	} finally { restore(state.originals); }
+});
+
+test('submission through a legacy Exam ID persists and synchronizes against the canonical parent', async () => {
+	const state = setup({ examValue: { ...exam, id: 20 } });
+	try {
+		const result = await service.submitExam({ examId: 12, actor, submission: { stage: 'POST_TEST', answers: [{ questionId: 101, optionId: 1001 }, { questionId: 102, optionId: 1004 }] } });
+		assert.equal(state.state.setLookups[0].examId, 12);
+		assert.equal(result.examId, 20);
+		assert.equal(state.state.result.exam_id, 20);
+		assert.equal(state.state.syncCalls[0].exam.id, 20);
+		assert.equal(state.state.syncCalls[0].submissionResult.exam_id, 20);
 	} finally { restore(state.originals); }
 });
 

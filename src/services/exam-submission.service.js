@@ -17,7 +17,7 @@ function alreadySubmitted(error) {
 
 function validateAnswers(exam, answers) {
 	const questions = exam.questions || [];
-	const questionMap = new Map(questions.map((question) => [question.id, question]));
+	const questionMap = new Map(questions.map((question) => [Number(question.id), question]));
 	if (!questions.length) throw new AppError('The examination has no questions.', 400, 'EXAM_INVALID');
 	if (questions.reduce((total, question) => total + Number(question.marks || 0), 0) <= 0) {
 		throw new AppError('The examination total marks must be greater than zero.', 400, 'EXAM_INVALID');
@@ -28,9 +28,9 @@ function validateAnswers(exam, answers) {
 
 	let earnedMarks = 0;
 	for (const answer of answers) {
-		const question = questionMap.get(answer.questionId);
+		const question = questionMap.get(Number(answer.questionId));
 		if (!question) throw new AppError('Every answer must reference a question in this examination.', 400, 'VALIDATION_ERROR');
-		const option = (question.options || []).find((candidate) => candidate.id === answer.optionId);
+		const option = (question.options || []).find((candidate) => Number(candidate.id) === Number(answer.optionId));
 		if (!option) throw new AppError('Every selected option must belong to its question.', 400, 'VALIDATION_ERROR');
 		if (Number(question.answerKey?.correct_option_id) === Number(option.id)) earnedMarks += Number(question.marks || 0);
 	}
@@ -68,7 +68,7 @@ async function submitExam({ examId, actor, submission }) {
 				question_id: answer.questionId,
 				selected_option_id: answer.optionId,
 			})), transaction);
-			await repository.createSubmissionResult({
+			const submissionResult = await repository.createSubmissionResult({
 				submission_id: record.id,
 				exam_id: examId,
 				question_set_id: questionSet.id,
@@ -80,23 +80,21 @@ async function submitExam({ examId, actor, submission }) {
 				passed: questionSet.pass_percentage == null ? false : percentage >= Number(questionSet.pass_percentage),
 				evaluated_at: submittedAt,
 			}, transaction);
-			return { examId, stage: submission.stage, earnedMarks: score.earnedMarks, totalMarks: score.totalMarks, percentage, submittedAt };
+			return {
+				response: { examId, stage: submission.stage, earnedMarks: score.earnedMarks, totalMarks: score.totalMarks, percentage, submittedAt },
+				submissionResult,
+			};
 		});
+		const { response, submissionResult } = result;
 		if (submission.stage === 'POST_TEST') {
 			try {
 				const assessmentsService = require('./assessments.service');
-				await assessmentsService.syncPostTestFromExam({
-					menteeId: actor.id,
-					cycleId: exam.cycle_id,
-					thematicAreaId: exam.thematic_area_id,
-					percentage,
-					evaluatedAt: submittedAt,
-				});
+				await assessmentsService.syncPostTestFromExam({ exam, submissionResult });
 			} catch (syncError) {
 				console.error(`Assessment auto-sync after Exam ${examId} POST_TEST submission failed:`, syncError.message);
 			}
 		}
-		return result;
+		return response;
 	} catch (error) {
 		if (error instanceof AppError) throw error;
 		if (alreadySubmitted(error)) throw new AppError('You have already submitted this examination stage.', 409, 'EXAM_ALREADY_SUBMITTED');

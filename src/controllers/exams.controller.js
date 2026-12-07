@@ -31,7 +31,7 @@ async function getQuestions(req, res) {
 
 async function publish(req, res) {
 	try {
-		const data = await publicationService.publishExam({ examId: req.params.examId, stage: req.body?.stage, actor: req.user });
+		const data = await publicationService.publishExam({ examId: req.params.examId, stage: req.query.stage, actor: req.user });
 		return successResponse(res, 200, data);
 	} catch (error) {
 		return controllerError(res, error, 'Unable to publish the Exam.');
@@ -40,7 +40,7 @@ async function publish(req, res) {
 
 async function authorize(req, res) {
 	try {
-		const data = await publicationService.authorizeExam({ examId: req.params.examId, stage: req.body?.stage, actor: req.user });
+		const data = await publicationService.authorizeExam({ examId: req.params.examId, stage: req.query.stage, actor: req.user });
 		return successResponse(res, 200, data);
 	} catch (error) {
 		return controllerError(res, error, 'Unable to authorize the Exam.');

@@ -133,7 +133,7 @@ test('repository eligibility requires published and authorized exams and exclude
 	try {
 		await repository.findPublishedExams({ cycleId: 3, thematicAreaId: 2, stage: 'POST_TEST' });
 		assert.deepEqual(options.where, { stage: 'POST_TEST', is_published: true, is_authorized: true });
-		assert.deepEqual(options.include[0].where, { cycle_id: 3, thematic_area_id: 2 });
+		assert.deepEqual(options.include[0].where, { cycle_id: 3, thematic_area_id: 2, canonical_exam_id: null });
 		assert.equal(options.include[1].include[0].attributes.includes('is_correct'), false);
 	} finally { models.ExamQuestionSet.findAll = originalFindAll; }
 });
