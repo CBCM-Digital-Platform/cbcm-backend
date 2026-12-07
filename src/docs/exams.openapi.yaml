@@ -18,6 +18,8 @@ paths:
       summary: Retrieve the authenticated mentee's examination questions
       description: Returns the latest published and authorized question set for the requested stage from the single Exam matching the cycle and thematic area. Both stages use the same parent Exam ID but may contain different questions. Correct-answer information is never returned.
       operationId: getExamQuestions
+      security:
+        - bearerAuth: []
       parameters:
         - name: stage
           in: query
@@ -62,6 +64,8 @@ paths:
       summary: Import an examination from CSV
       description: Finds or creates the single parent Exam for a thematic-area/cycle scope, then creates a new version of the requested PRE_TEST or POST_TEST question set. The stages have independent questions and imports never overwrite the other stage. Only Super Admin users may import examinations.
       operationId: importExamFromCsv
+      security:
+        - bearerAuth: []
       requestBody:
         required: true
         content:
@@ -91,6 +95,8 @@ paths:
       tags: [Exams]
       summary: View the stage-specific Exam Answer Key
       description: Admins, facility admins in scope, and mentors with an active assignment matching this Exam cycle and thematic area may view the key. Mentees are denied. Answers remain associated with the corresponding PRE_TEST or POST_TEST question set.
+      security:
+        - bearerAuth: []
       parameters:
         - name: examId
           in: path
@@ -111,6 +117,8 @@ paths:
       tags: [Exams]
       summary: Replace correct answers for a stage question set
       description: Provide exactly one correct option belonging to each question in the selected PRE_TEST or POST_TEST set. The operation is transactional.
+      security:
+        - bearerAuth: []
       parameters:
         - name: examId
           in: path
@@ -145,12 +153,92 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           description: Exam stage question set not found.
+  /api/v1/exams/{examId}/publish:
+    post:
+      tags: [Exams]
+      summary: Publish an examination
+      description: Super Admin only. Publishes the latest question set for the selected PRE_TEST or POST_TEST stage. Publication alone is not enough for mentee access; the examination must also be authorized.
+      operationId: publishExam
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: examId
+          in: path
+          required: true
+          schema: { type: integer, minimum: 1 }
+        - name: stage
+          in: query
+          required: true
+          description: Examination stage to publish.
+          schema:
+            type: string
+            enum: [PRE_TEST, POST_TEST]
+      responses:
+        '200':
+          description: Examination published successfully.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExamPublicationResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Exam not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/exams/{examId}/authorize:
+    post:
+      tags: [Exams]
+      summary: Authorize an examination
+      description: Super Admin only. Authorizes the latest question set for the selected PRE_TEST or POST_TEST stage. Mentee access requires both authorization and publication.
+      operationId: authorizeExam
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: examId
+          in: path
+          required: true
+          schema: { type: integer, minimum: 1 }
+        - name: stage
+          in: query
+          required: true
+          description: Examination stage to authorize.
+          schema:
+            type: string
+            enum: [PRE_TEST, POST_TEST]
+      responses:
+        '200':
+          description: Examination authorized successfully.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExamPublicationResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Exam not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   /api/v1/exams/{examId}/submit:
     post:
       tags: [Exams]
       summary: Submit an examination stage
       description: Submits the authenticated mentee's answers for PRE_TEST or POST_TEST. Each stage may be submitted only once. The server calculates the score from stored question marks and answer keys; no ExamAttempt is created.
       operationId: submitExam
+      security:
+        - bearerAuth: []
       parameters:
         - $ref: '#/components/parameters/ExamId'
       requestBody:
@@ -195,6 +283,8 @@ paths:
       summary: Retrieve the authenticated mentee's examination results
       description: Returns separate PRE_TEST and POST_TEST scores for the authenticated mentee. Correct answers and per-question correctness are never returned.
       operationId: getMyExamResults
+      security:
+        - bearerAuth: []
       parameters:
         - $ref: '#/components/parameters/ExamId'
       responses:
@@ -220,6 +310,8 @@ paths:
       summary: Delete an examination
       description: Super Admin only. Deletes the Exam and its stage question sets, questions, options, and Answer Keys when it has no submission history. Exams with submissions, legacy attempts, or results are retained to protect assessment records.
       operationId: deleteExam
+      security:
+        - bearerAuth: []
       parameters:
         - name: examId
           in: path

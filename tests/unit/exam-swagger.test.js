@@ -18,12 +18,64 @@ describe('Dedicated Exam Swagger documentation', () => {
       '/api/v1/exams/import',
       '/api/v1/exams/questions',
       '/api/v1/exams/{examId}',
+      '/api/v1/exams/{examId}/authorize',
       '/api/v1/exams/{examId}/my-results',
+      '/api/v1/exams/{examId}/publish',
       '/api/v1/exams/{examId}/submit',
       '/api/v1/exams/{examId}/{stage}/answer-key',
     ].sort());
     assert.equal(doc.paths['/api/v1/exams/import'].post.requestBody.content['multipart/form-data'].schema.$ref, '#/components/schemas/ExamImportRequest');
     assert.equal(JSON.stringify(doc).toLowerCase().includes('quiz'), false);
+  });
+
+  it('documents required stage enum query parameters for publish and authorize', () => {
+    const doc = yaml.load(fs.readFileSync(examSpecPath, 'utf8'));
+    const endpoints = [
+      '/api/v1/exams/{examId}/publish',
+      '/api/v1/exams/{examId}/authorize',
+    ];
+
+    for (const endpoint of endpoints) {
+      const operation = doc.paths[endpoint].post;
+      assert.equal(operation.requestBody, undefined, `${endpoint} should not define a request body`);
+      assert.deepEqual(operation.parameters.find((parameter) => parameter.name === 'stage'), {
+        name: 'stage',
+        in: 'query',
+        required: true,
+        description: endpoint.endsWith('/publish')
+          ? 'Examination stage to publish.'
+          : 'Examination stage to authorize.',
+        schema: {
+          type: 'string',
+          enum: ['PRE_TEST', 'POST_TEST'],
+        },
+      });
+    }
+  });
+
+  it('declares bearer JWT security consistently on protected Exam endpoints', () => {
+    const doc = yaml.load(fs.readFileSync(examSpecPath, 'utf8'));
+    assert.deepEqual(doc.components.securitySchemes.bearerAuth, {
+      type: 'http',
+      scheme: 'bearer',
+      bearerFormat: 'JWT',
+    });
+
+    const protectedOperations = [
+      [doc.paths['/api/v1/exams/questions'].get, 'GET questions'],
+      [doc.paths['/api/v1/exams/import'].post, 'POST import'],
+      [doc.paths['/api/v1/exams/{examId}/{stage}/answer-key'].get, 'GET answer key'],
+      [doc.paths['/api/v1/exams/{examId}/{stage}/answer-key'].put, 'PUT answer key'],
+      [doc.paths['/api/v1/exams/{examId}/publish'].post, 'POST publish'],
+      [doc.paths['/api/v1/exams/{examId}/authorize'].post, 'POST authorize'],
+      [doc.paths['/api/v1/exams/{examId}/submit'].post, 'POST submit'],
+      [doc.paths['/api/v1/exams/{examId}/my-results'].get, 'GET my results'],
+      [doc.paths['/api/v1/exams/{examId}'].delete, 'DELETE exam'],
+    ];
+
+    for (const [operation, label] of protectedOperations) {
+      assert.deepEqual(operation.security, [{ bearerAuth: [] }], `${label} should declare bearer security`);
+    }
   });
 
   it('keeps the main API documentation free of retired Quiz paths', () => {

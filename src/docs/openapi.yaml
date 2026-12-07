@@ -5487,7 +5487,7 @@ paths:
     post:
       tags: [Exams]
       summary: Publish an examination
-      description: Super Admin only. Makes an imported examination published. Publication alone is not enough for mentee access; the examination must also be authorized.
+      description: Super Admin only. Publishes the latest question set for the selected PRE_TEST or POST_TEST stage. Publication alone is not enough for mentee access; the examination must also be authorized.
       operationId: publishExam
       security:
         - bearerAuth: []
@@ -5496,6 +5496,13 @@ paths:
           in: path
           required: true
           schema: { type: integer, minimum: 1 }
+        - name: stage
+          in: query
+          required: true
+          description: Examination stage to publish.
+          schema:
+            type: string
+            enum: [PRE_TEST, POST_TEST]
       responses:
         '200':
           description: Examination published successfully.
@@ -5519,7 +5526,7 @@ paths:
     post:
       tags: [Exams]
       summary: Authorize an examination
-      description: Super Admin only. Authorizes an imported examination. Mentee access requires both authorization and publication.
+      description: Super Admin only. Authorizes the latest question set for the selected PRE_TEST or POST_TEST stage. Mentee access requires both authorization and publication.
       operationId: authorizeExam
       security:
         - bearerAuth: []
@@ -5528,6 +5535,13 @@ paths:
           in: path
           required: true
           schema: { type: integer, minimum: 1 }
+        - name: stage
+          in: query
+          required: true
+          description: Examination stage to authorize.
+          schema:
+            type: string
+            enum: [PRE_TEST, POST_TEST]
       responses:
         '200':
           description: Examination authorized successfully.
