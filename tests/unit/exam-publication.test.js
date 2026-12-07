@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const repository = require('../../src/repositories/exams.repository');
 const service = require('../../src/services/exam-publication.service');
+const controller = require('../../src/controllers/exams.controller');
 const requireRole = require('../../src/middlewares/auth/require-role.middleware');
 
 function setup(exam = {
@@ -44,6 +45,45 @@ test('authorizes an Exam without changing publication state', async () => {
 		assert.equal(result.isPublished, false);
 		assert.equal(result.isAuthorized, true);
 	} finally { Object.assign(repository, state.originals); }
+});
+
+test('publication controllers pass stage from the query string', async () => {
+	const originals = {
+		publishExam: service.publishExam,
+		authorizeExam: service.authorizeExam,
+	};
+	const calls = [];
+	service.publishExam = async (args) => { calls.push(['publish', args]); return { stage: args.stage }; };
+	service.authorizeExam = async (args) => { calls.push(['authorize', args]); return { stage: args.stage }; };
+
+	const res = {
+		statusCode: null,
+		status(code) { this.statusCode = code; return this; },
+		json(body) { this.body = body; return this; },
+	};
+
+	try {
+		await controller.publish({
+			params: { examId: 12 },
+			query: { stage: 'POST_TEST' },
+			body: { stage: 'PRE_TEST' },
+			user: { id: 4 },
+		}, res);
+		await controller.authorize({
+			params: { examId: 12 },
+			query: { stage: 'PRE_TEST' },
+			body: { stage: 'POST_TEST' },
+			user: { id: 4 },
+		}, res);
+
+		assert.deepEqual(calls, [
+			['publish', { examId: 12, stage: 'POST_TEST', actor: { id: 4 } }],
+			['authorize', { examId: 12, stage: 'PRE_TEST', actor: { id: 4 } }],
+		]);
+	} finally {
+		service.publishExam = originals.publishExam;
+		service.authorizeExam = originals.authorizeExam;
+	}
 });
 
 test('returns EXAM_NOT_FOUND for a missing Exam', async () => {

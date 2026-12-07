@@ -201,14 +201,31 @@ function findPublishedExams({ cycleId, thematicAreaId, stage }) {
 async function findPublishedExamForSubmission(examId, stage, transaction) {
 	const canonicalExamId = await resolveCanonicalExamId(examId, transaction);
 	if (canonicalExamId == null) return null;
-	return ExamQuestionSet.findOne({
+	const questionSet = await ExamQuestionSet.findOne({
 		where: { exam_id: canonicalExamId, stage, is_published: true, is_authorized: true },
-		include: [{ model: Exam, as: 'exam', required: true, attributes: ['id', 'title', 'cycle_id', 'thematic_area_id'] }, {
-			model: ExamQuestion, as: 'questions', required: true, attributes: ['id', 'marks', 'order_number'],
-			include: [{ model: ExamOption, as: 'options', required: true, attributes: ['id', 'question_id'] }, { model: ExamAnswerKey, as: 'answerKey', required: true, attributes: ['correct_option_id'] }],
-		}],
-		order: [['version', 'DESC'], [{ model: ExamQuestion, as: 'questions' }, 'order_number', 'ASC']], transaction,
+		include: [{ model: Exam, as: 'exam', required: true, attributes: ['id', 'title', 'cycle_id', 'thematic_area_id'] }],
+		order: [['version', 'DESC']],
+		transaction,
 	});
+	if (!questionSet) return null;
+
+	const questions = await ExamQuestion.findAll({
+		where: { question_set_id: questionSet.id },
+		attributes: ['id', 'marks', 'order_number'],
+		include: [
+			{ model: ExamOption, as: 'options', required: true, attributes: ['id', 'question_id'] },
+			{ model: ExamAnswerKey, as: 'answerKey', required: true, attributes: ['correct_option_id'] },
+		],
+		order: [['order_number', 'ASC']],
+		transaction,
+	});
+
+	const setValue = questionSet.get({ plain: true });
+	return {
+		...setValue,
+		exam: setValue.exam,
+		questions: questions.map((question) => question.get({ plain: true })),
+	};
 }
 
 function findSubmission({ examId, menteeId, stage }, transaction) {

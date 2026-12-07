@@ -77,6 +77,82 @@ test('submits PRE_TEST and calculates score without creating an ExamAttempt', as
 	} finally { restore(state.originals); }
 });
 
+test('submission query joins exam questions, options, and stage answer keys with correct aliases', async () => {
+	const originals = {
+		findByPk: models.Exam.findByPk,
+		findOne: models.ExamQuestionSet.findOne,
+		findAllQuestions: models.ExamQuestion.findAll,
+	};
+	let captured;
+	let questionQuery;
+	models.Exam.findByPk = async () => ({ id: 12, canonical_exam_id: null });
+	models.ExamQuestionSet.findOne = async (options) => {
+		captured = options;
+		return {
+			id: 30,
+			get: () => ({
+				id: 30,
+				exam_id: 12,
+				stage: 'PRE_TEST',
+				pass_percentage: 50,
+				exam: { id: 12, cycle_id: 3, thematic_area_id: 2 },
+			}),
+		};
+	};
+	models.ExamQuestion.findAll = async (options) => {
+		questionQuery = options;
+		return Array.from({ length: 10 }, (_, index) => ({
+			get: () => ({
+				id: index + 1,
+				marks: 1,
+				order_number: index + 1,
+				options: [{ id: index * 10 + 1 }],
+				answerKey: { correct_option_id: index * 10 + 1 },
+			}),
+		}));
+	};
+	try {
+		const result = await repository.findPublishedExamForSubmission(12, 'PRE_TEST');
+		assert.deepEqual(captured.where, {
+			exam_id: 12,
+			stage: 'PRE_TEST',
+			is_published: true,
+			is_authorized: true,
+		});
+		assert.equal(captured.include[0].model, models.Exam);
+		assert.equal(captured.include[0].as, 'exam');
+		assert.deepEqual(questionQuery.where, { question_set_id: 30 });
+		assert.equal(questionQuery.include[0].model, models.ExamOption);
+		assert.equal(questionQuery.include[0].as, 'options');
+		assert.equal(questionQuery.include[1].model, models.ExamAnswerKey);
+		assert.equal(questionQuery.include[1].as, 'answerKey');
+		assert.equal(result.questions.length, 10);
+	} finally {
+		models.Exam.findByPk = originals.findByPk;
+		models.ExamQuestionSet.findOne = originals.findOne;
+		models.ExamQuestion.findAll = originals.findAllQuestions;
+	}
+});
+
+test('accepts ten complete numeric answers and normalizes string Sequelize IDs', () => {
+	const tenQuestionSet = {
+		questions: Array.from({ length: 10 }, (_, index) => ({
+			id: String(index + 1),
+			marks: 1,
+			options: [{ id: String(index + 101) }],
+			answerKey: { correct_option_id: String(index + 101) },
+		})),
+	};
+	const answers = tenQuestionSet.questions.map((question, index) => ({
+		questionId: Number(question.id),
+		optionId: index + 101,
+	}));
+	assert.deepEqual(service.validateAnswers(tenQuestionSet, answers), {
+		earnedMarks: 10,
+		totalMarks: 10,
+	});
+});
+
 test('allows POST_TEST for the same exam and stores a separate stage result', async () => {
 	const state = setup();
 	try {
