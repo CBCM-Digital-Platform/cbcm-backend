@@ -52,10 +52,10 @@ test('authorized management detail returns ordered safe options without answer f
 	} finally { Object.assign(repository, state.originals); }
 });
 
-test('Mentor detail requires an active matching assignment', async () => {
-	const state = stubRepository({ assignment: null });
+test('Mentor cannot retrieve examination question content even with a matching assignment', async () => {
+	const state = stubRepository({ assignment: { id: 3 } });
 	try {
-		await assert.rejects(() => service.getExam(12, { id: 4, role: 'mentor' }), { code: 'EXAM_NOT_FOUND' });
+		await assert.rejects(() => service.getExam(12, { id: 4, role: 'mentor' }), { code: 'FORBIDDEN' });
 	} finally { Object.assign(repository, state.originals); }
 });
 

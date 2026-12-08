@@ -17,22 +17,17 @@ const stageSet = () => ({
 	],
 });
 
-test('Answer Key is stage-specific, scope-checked, and denies mentees', async () => {
+test('Answer Key is stage-specific for admins and denies mentors and mentees', async () => {
 	const original = repository.findQuestionSetForAnswerKey;
-	const mentorLookup = repository.findMentorExamAssignment;
 	repository.findQuestionSetForAnswerKey = async ({ stage }) => ({ ...stageSet(), stage });
-	repository.findMentorExamAssignment = async (scope) => {
-		assert.deepEqual(scope, { mentorId: 6, cycleId: 4, thematicAreaId: 5 });
-		return { id: 8 };
-	};
 	try {
-		const result = await service.getAnswerKey({ examId: 3, stage: 'post_test', actor: { id: 6, role: 'mentor' } });
+		const result = await service.getAnswerKey({ examId: 3, stage: 'post_test', actor: { id: 1, role: 'admin' } });
 		assert.equal(result.stage, 'POST_TEST');
 		assert.equal(result.questions.length, 2);
+		await assert.rejects(() => service.getAnswerKey({ examId: 3, stage: 'POST_TEST', actor: { id: 6, role: 'mentor' } }), { code: 'FORBIDDEN' });
 		await assert.rejects(() => service.getAnswerKey({ examId: 3, stage: 'POST_TEST', actor: { id: 7, role: 'mentee' } }), { code: 'FORBIDDEN' });
 	} finally {
 		repository.findQuestionSetForAnswerKey = original;
-		repository.findMentorExamAssignment = mentorLookup;
 	}
 });
 

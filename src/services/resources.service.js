@@ -11,6 +11,7 @@ const learningResourceProgress = require('./learning-resource-progress.service')
 const notificationService = require('./notifications.service');
 const { toResource } = require('../dtos/response/resource.response.dto');
 const LearningMaterialCategory = require('../enums/learning-material-category.enum');
+const MENTOR_RESTRICTED_CATEGORIES = ['EXAMINATION', 'ANSWER_KEY'];
 const {
 	validateCreate,
 	validateUpdate,
@@ -29,6 +30,7 @@ const isModulePublishedAndAuthorized = (module) => (
 
 const isHiddenFromMentees = (resource) => [
 	LearningMaterialCategory.FACILITATOR_GUIDE,
+	'ANSWER_KEY',
 ].includes(resource?.category);
 const isRequiredLearnerResource = (resource = {}) => (
 	Boolean(resource.is_required)
@@ -59,6 +61,9 @@ async function assertMentorThematicAreaAccess(resource, actor) {
 	}
 	if (!resource) {
 		throw new AppError('Resource not found.', 404, 'NOT_FOUND');
+	}
+	if (MENTOR_RESTRICTED_CATEGORIES.includes(resource.category)) {
+		throw new AppError('Mentors cannot access examination content or Answer Keys through learning Resources.', 403, 'FORBIDDEN');
 	}
 	if (!resource.module_id) {
 		throw new AppError('This resource is not linked to an active learning module for mentor access.', 403, 'FORBIDDEN');
@@ -334,6 +339,17 @@ async function listResources(query, actor) {
 		}
 		where.thematic_area_id = parsed.thematic_area_id ?? { [Op.in]: facilityThematicAreaIds };
 	} else if (role === Role.MENTOR) {
+		if (MENTOR_RESTRICTED_CATEGORIES.includes(parsed.category)) {
+			throw new AppError('Mentors cannot access examination content or Answer Keys through learning Resources.', 403, 'FORBIDDEN');
+		}
+		if (parsed.category === undefined) {
+			where[Op.and] = [{
+				[Op.or]: [
+					{ category: null },
+					{ category: { [Op.notIn]: MENTOR_RESTRICTED_CATEGORIES } },
+				],
+			}];
+		}
 		accessibleThematicAreaIds = await repository.listActiveMentorThematicAreaIds(actor.id);
 		if (!accessibleThematicAreaIds.length) {
 			return { items: [], total: 0, page: parsed.page, limit: parsed.limit, totalPages: 0 };
@@ -375,7 +391,7 @@ async function listResources(query, actor) {
 					thematic_area_id: module.thematic_area_id,
 					[Op.or]: [
 						{ category: null },
-						{ category: { [Op.ne]: LearningMaterialCategory.FACILITATOR_GUIDE } },
+						{ category: { [Op.notIn]: [LearningMaterialCategory.FACILITATOR_GUIDE, 'ANSWER_KEY'] } },
 					],
 				},
 				attributes: ['id'],
@@ -440,7 +456,8 @@ async function listResources(query, actor) {
 			if (!accessibleThematicAreaIds.includes(Number(resource.thematic_area_id))) return false;
 			const module = resource.module || null;
 			return isModulePublishedAndAuthorized(module)
-				&& Number(module.thematic_area_id) === Number(resource.thematic_area_id);
+				&& Number(module.thematic_area_id) === Number(resource.thematic_area_id)
+				&& !MENTOR_RESTRICTED_CATEGORIES.includes(resource.category);
 		})
 		: rows;
 
@@ -626,6 +643,7 @@ async function listMenteeResourceAssignments(menteeId, actor) {
 	for (const assignment of assignments) {
 		const resource = await repository.findById(assignment.resource_id);
 		if (!resource?.thematic_area_id) continue;
+		if (MENTOR_RESTRICTED_CATEGORIES.includes(resource.category)) continue;
 		if (resource.module_id) {
 			const module = await repository.getModuleById(resource.module_id);
 			if (!isModulePublishedAndAuthorized(module)) continue;

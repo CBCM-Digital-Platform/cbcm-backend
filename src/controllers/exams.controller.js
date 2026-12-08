@@ -4,6 +4,8 @@ const publicationService = require('../services/exam-publication.service');
 const managementService = require('../services/exam-management.service');
 const submissionService = require('../services/exam-submission.service');
 const answerKeyService = require('../services/exam-answer-key.service');
+const postTestAccessService = require('../services/exam-post-test-access.service');
+const { toPostTestAccessStatus, toPostTestAccessGrant } = require('../dtos/response/exam-post-test-access.response.dto');
 const { successResponse } = require('../utils/response.util');
 const controllerError = require('../utils/controller-error.util');
 
@@ -84,4 +86,33 @@ async function updateAnswerKey(req, res) {
 	catch (error) { return controllerError(res, error, 'Unable to update the Exam Answer Key.'); }
 }
 
-module.exports = { importCsv, getQuestions, publish, authorize, list, get, remove, submit, myResults, answerKey, updateAnswerKey };
+async function postTestAccessStatus(req, res) {
+	try {
+		const status = await postTestAccessService.getPostTestAccessStatus({
+			examId: req.params.examId,
+			menteeId: req.params.menteeId,
+			actor: req.user,
+		});
+		return successResponse(res, 200, toPostTestAccessStatus(status));
+	} catch (error) {
+		return controllerError(res, error, 'Unable to retrieve POST_TEST access eligibility.');
+	}
+}
+
+async function grantPostTestAccess(req, res) {
+	try {
+		const grant = await postTestAccessService.grantPostTestAccess({
+			examId: req.params.examId,
+			menteeId: req.params.menteeId,
+			actor: req.user,
+		});
+		return successResponse(res, 201, toPostTestAccessGrant(grant));
+	} catch (error) {
+		return controllerError(res, error, 'Unable to grant POST_TEST access.');
+	}
+}
+
+module.exports = {
+	importCsv, getQuestions, publish, authorize, list, get, remove, submit, myResults,
+	answerKey, updateAnswerKey, postTestAccessStatus, grantPostTestAccess,
+};

@@ -16,7 +16,7 @@ paths:
     get:
       tags: [Exams]
       summary: Retrieve the authenticated mentee's examination questions
-      description: Returns the latest published and authorized question set for the requested stage from the single Exam matching the cycle and thematic area. Both stages use the same parent Exam ID but may contain different questions. Correct-answer information is never returned.
+      description: Returns the latest published and authorized question set for the requested stage from the single Exam matching the cycle and thematic area. PRE_TEST requires only an active mentee assignment. POST_TEST additionally requires a PRE_TEST submission, confirmed completion of required published modules, and explicit access granted by the assigned mentor. Correct-answer information is never returned.
       operationId: getExamQuestions
       security:
         - bearerAuth: []
@@ -94,7 +94,7 @@ paths:
     get:
       tags: [Exams]
       summary: View the stage-specific Exam Answer Key
-      description: Admins, facility admins in scope, and mentors with an active assignment matching this Exam cycle and thematic area may view the key. Mentees are denied. Answers remain associated with the corresponding PRE_TEST or POST_TEST question set.
+      description: Only Admins and in-scope Facility Admins may view correct answers. Mentors and mentees are denied. Answers remain associated with the corresponding PRE_TEST or POST_TEST question set.
       security:
         - bearerAuth: []
       parameters:
@@ -116,7 +116,7 @@ paths:
     put:
       tags: [Exams]
       summary: Replace correct answers for a stage question set
-      description: Provide exactly one correct option belonging to each question in the selected PRE_TEST or POST_TEST set. The operation is transactional.
+      description: Only Admins and in-scope Facility Admins may replace correct answers. Mentors and mentees are denied. Provide exactly one correct option belonging to each question in the selected PRE_TEST or POST_TEST set. The operation is transactional.
       security:
         - bearerAuth: []
       parameters:
@@ -153,6 +153,74 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           description: Exam stage question set not found.
+  /api/v1/exams/{examId}/mentees/{menteeId}/post-test-access:
+    get:
+      tags: [Exams]
+      summary: Review a mentee's POST_TEST access eligibility
+      description: Assigned mentors may review only the target mentee's PRE_TEST status and relevant required-module completion/confirmation status in the Exam's cycle and thematic area. This response contains no exam questions or answers.
+      operationId: getMenteePostTestAccessStatus
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ExamId'
+        - name: menteeId
+          in: path
+          required: true
+          schema: { type: integer, minimum: 1 }
+      responses:
+        '200':
+          description: POST_TEST access readiness and module completion status.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PostTestAccessStatusResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Exam or mentee was not found in the requested scope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/exams/{examId}/mentees/{menteeId}/grant-post-test-access:
+    post:
+      tags: [Exams]
+      summary: Grant a mentee POST_TEST access
+      description: The assigned mentor may grant access only after the mentee submits PRE_TEST, completes and confirms all required published modules, and the System Admin has both published and authorized the POST_TEST. Access is one-time and cannot be granted for PRE_TEST.
+      operationId: grantMenteePostTestAccess
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ExamId'
+        - name: menteeId
+          in: path
+          required: true
+          schema: { type: integer, minimum: 1 }
+      responses:
+        '201':
+          description: POST_TEST access granted and audited.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PostTestAccessGrantResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Exam or mentee was not found in the requested scope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: Eligibility requirements are unmet or access was already granted.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   /api/v1/exams/{examId}/publish:
     post:
       tags: [Exams]
@@ -235,7 +303,7 @@ paths:
     post:
       tags: [Exams]
       summary: Submit an examination stage
-      description: Submits the authenticated mentee's answers for PRE_TEST or POST_TEST. Each stage may be submitted only once. The server calculates the score from stored question marks and answer keys; no ExamAttempt is created.
+      description: Submits the authenticated mentee's answers for PRE_TEST or POST_TEST. PRE_TEST requires no module completion or mentor approval. POST_TEST requires PRE_TEST submission, completion and confirmation of required published modules, mentor-granted access, and System Admin publication and authorization. Each stage may be submitted only once. The server calculates the score from stored question marks and answer keys; no ExamAttempt is created.
       operationId: submitExam
       security:
         - bearerAuth: []
@@ -477,6 +545,63 @@ components:
                         id: { type: integer, example: 1001 }
                         label: { type: string, enum: [A, B, C, D], example: A }
                         text: { type: string, example: Implant }
+    PostTestAccessStatusResponse:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, example: true }
+        data:
+          type: object
+          required: [examId, menteeId, facilityId, cycleId, thematicAreaId, preTestSubmitted, requiredModules, postTestPublished, postTestAuthorized, accessGranted, eligibleToGrant]
+          properties:
+            examId: { type: integer, example: 12 }
+            menteeId: { type: integer, example: 7 }
+            facilityId: { type: integer, example: 5 }
+            cycleId: { type: integer, example: 3 }
+            thematicAreaId: { type: integer, example: 2 }
+            preTestSubmitted: { type: boolean, example: true }
+            requiredModules:
+              type: object
+              required: [complete, requiredModuleCount, completedRequiredModuleCount, modules]
+              properties:
+                complete: { type: boolean, example: true }
+                requiredModuleCount: { type: integer, example: 4 }
+                completedRequiredModuleCount: { type: integer, example: 4 }
+                modules:
+                  type: array
+                  items:
+                    type: object
+                    required: [moduleId, title, required, confirmed, completed, requiredResourceCount, completedRequiredResources]
+                    properties:
+                      moduleId: { type: integer, example: 9 }
+                      title: { type: string, example: Family Planning }
+                      required: { type: boolean, example: true }
+                      confirmed: { type: boolean, example: true }
+                      completed: { type: boolean, example: true }
+                      requiredResourceCount: { type: integer, example: 3 }
+                      completedRequiredResources: { type: integer, example: 3 }
+            postTestPublished: { type: boolean, example: true }
+            postTestAuthorized: { type: boolean, example: true }
+            accessGranted: { type: boolean, example: false }
+            grantedAt: { type: string, format: date-time, nullable: true }
+            grantedByMentorId: { type: integer, nullable: true }
+            eligibleToGrant: { type: boolean, example: true }
+    PostTestAccessGrantResponse:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, example: true }
+        data:
+          type: object
+          required: [examId, menteeId, mentorId, facilityId, cycleId, thematicAreaId, grantedAt]
+          properties:
+            examId: { type: integer, example: 12 }
+            menteeId: { type: integer, example: 7 }
+            mentorId: { type: integer, example: 6 }
+            facilityId: { type: integer, example: 5 }
+            cycleId: { type: integer, example: 3 }
+            thematicAreaId: { type: integer, example: 2 }
+            grantedAt: { type: string, format: date-time }
     ExamSubmissionRequest:
       type: object
       required: [stage, answers]
@@ -552,7 +677,7 @@ components:
           schema:
             $ref: '#/components/schemas/ErrorResponse'
     Forbidden:
-      description: Super Admin role required.
+      description: Required role or examination scope is not authorized.
       content:
         application/json:
           schema:

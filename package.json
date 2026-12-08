@@ -22,8 +22,8 @@
     "migrate": "node node_modules/sequelize-cli/lib/sequelize db:migrate",
     "migrate:production": "node node_modules/sequelize-cli/lib/sequelize db:migrate --env production",
     "migrate:undo": "node node_modules/sequelize-cli/lib/sequelize db:migrate:undo",
-    "test:resources": "node --test tests/unit/resources.test.js",
-    "test:exam": "node --test tests/unit/exam-import.test.js tests/unit/exam-questions.test.js tests/unit/exam-publication.test.js tests/unit/exam-management.test.js tests/unit/exam-submission.test.js",
+    "test:resources": "node --test tests/unit/resources.test.js tests/unit/resource-exam-content-security.test.js",
+    "test:exam": "node --test tests/unit/exam-import.test.js tests/unit/exam-questions.test.js tests/unit/exam-publication.test.js tests/unit/exam-eligibility.test.js tests/unit/exam-post-test-access.test.js tests/unit/exam-answer-key.test.js tests/unit/exam-management.test.js tests/unit/exam-submission.test.js",
     "test:ai": "node --test tests/unit/ai-gemini.test.js tests/unit/ai-chat.test.js tests/unit/ai-rag-retriever.test.js tests/unit/ai-rate-limiter.test.js tests/unit/ai-safety.test.js tests/unit/ai-validators.test.js tests/unit/ai-upload.test.js tests/unit/text-chunker.test.js"
   },
   "keywords": [],

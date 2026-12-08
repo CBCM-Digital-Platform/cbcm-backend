@@ -10,19 +10,23 @@ const { assertExamEligibility } = require('../../src/services/exam-eligibility.s
 const actor = { id: 7, role: 'mentee', facility_id: 5 };
 const exam = { id: 12, cycle_id: 3, thematic_area_id: 2 };
 
-function setup({ assignment = { id: 90 }, validCycleFacility = true, validCycleArea = true, preTest = { id: 1 }, modules = [], progresses = {}, confirmations = {} } = {}) {
+function setup({ assignment = { id: 90 }, validCycleFacility = true, validCycleArea = true, preTest = { id: 1 }, postTestSet = { is_published: true, is_authorized: true }, accessGrant = { id: 2 }, modules = [], progresses = {}, confirmations = {} } = {}) {
 	const originals = {
 		findMenteeExamAssignment: examsRepository.findMenteeExamAssignment,
 		findSubmission: examsRepository.findSubmission,
+		findQuestionSetForPublication: examsRepository.findQuestionSetForPublication,
+		findPostTestAccessGrant: examsRepository.findPostTestAccessGrant,
 		cycleFacilityFindOne: models.CycleFacility.findOne,
 		cycleAreaFindOne: models.CycleThematicArea.findOne,
 		moduleFindAll: models.LearningModule.findAll,
 		moduleProgressFindOne: models.LearningModuleProgress.findOne,
 		getProgress: resourceProgressService.getProgress,
 	};
-	const captured = { assignmentScope: null, preTestQuery: null, moduleQuery: null, progressQueries: [], confirmationQueries: [] };
+	const captured = { assignmentScope: null, preTestQuery: null, questionSetQuery: null, accessGrantQuery: null, moduleQuery: null, progressQueries: [], confirmationQueries: [] };
 	examsRepository.findMenteeExamAssignment = async (scope) => { captured.assignmentScope = scope; return assignment; };
 	examsRepository.findSubmission = async (query) => { captured.preTestQuery = query; return preTest; };
+	examsRepository.findQuestionSetForPublication = async (query) => { captured.questionSetQuery = query; return postTestSet; };
+	examsRepository.findPostTestAccessGrant = async (query) => { captured.accessGrantQuery = query; return accessGrant; };
 	models.CycleFacility.findOne = async ({ where }) => validCycleFacility ? { ...where } : null;
 	models.CycleThematicArea.findOne = async ({ where }) => validCycleArea ? { ...where } : null;
 	models.LearningModule.findAll = async (query) => { captured.moduleQuery = query; return modules; };
@@ -36,6 +40,8 @@ function setup({ assignment = { id: 90 }, validCycleFacility = true, validCycleA
 		restore() {
 			examsRepository.findMenteeExamAssignment = originals.findMenteeExamAssignment;
 			examsRepository.findSubmission = originals.findSubmission;
+			examsRepository.findQuestionSetForPublication = originals.findQuestionSetForPublication;
+			examsRepository.findPostTestAccessGrant = originals.findPostTestAccessGrant;
 			models.CycleFacility.findOne = originals.cycleFacilityFindOne;
 			models.CycleThematicArea.findOne = originals.cycleAreaFindOne;
 			models.LearningModule.findAll = originals.moduleFindAll;
@@ -51,6 +57,7 @@ test('PRE_TEST requires active assignment and valid exam cycle scope but does no
 		await assertExamEligibility({ actor, exam, stage: 'PRE_TEST' });
 		assert.deepEqual(state.captured.assignmentScope, { menteeId: 7, cycleId: 3, thematicAreaId: 2, facilityId: 5 });
 		assert.equal(state.captured.moduleQuery, null);
+		assert.equal(state.captured.accessGrantQuery, null);
 	} finally { state.restore(); }
 });
 
@@ -67,7 +74,6 @@ test('POST_TEST requires a PRE_TEST submission for the same exam and mentee', as
 	try {
 		await assert.rejects(() => assertExamEligibility({ actor, exam, stage: 'POST_TEST' }), { code: 'PRETEST_REQUIRED', statusCode: 409 });
 		assert.deepEqual(state.captured.preTestQuery, { examId: 12, menteeId: 7, stage: 'PRE_TEST' });
-		assert.equal(state.captured.moduleQuery, null);
 	} finally { state.restore(); }
 });
 
@@ -79,7 +85,7 @@ test('POST_TEST requires every applicable published module to have completed and
 	try {
 		await assert.rejects(() => assertExamEligibility({ actor, exam, stage: 'POST_TEST' }), { code: 'REQUIRED_MODULES_INCOMPLETE', statusCode: 409 });
 		assert.deepEqual(state.captured.moduleQuery.where, { thematic_area_id: 2, status: 'published', is_published: true, is_authorized: true });
-		assert.deepEqual(state.captured.progressQueries[0], { menteeId: 7, module: modules[0], cycleId: 3 });
+		assert.deepEqual(state.captured.progressQueries[0], { menteeId: 7, module: modules[0], cycleId: 3, facilityId: 5, transaction: undefined });
 	} finally { state.restore(); }
 });
 
@@ -98,6 +104,28 @@ test('POST_TEST allows completed and confirmed modules and skips modules with no
 		assert.equal(result.cycleId, 3);
 		assert.equal(state.captured.progressQueries.length, 2);
 		assert.deepEqual(state.captured.confirmationQueries, [{ mentee_id: 7, module_id: 20, cycle_id: 3, status: 'completed' }]);
+	} finally { state.restore(); }
+});
+
+test('POST_TEST requires explicit mentor-granted access after its other prerequisites', async () => {
+	const state = setup({ accessGrant: null });
+	try {
+		await assert.rejects(() => assertExamEligibility({ actor, exam, stage: 'POST_TEST' }), {
+			code: 'POST_TEST_ACCESS_NOT_GRANTED',
+			statusCode: 403,
+		});
+		assert.deepEqual(state.captured.questionSetQuery, { examId: 12, stage: 'POST_TEST' });
+		assert.deepEqual(state.captured.accessGrantQuery, { examId: 12, menteeId: 7 });
+	} finally { state.restore(); }
+});
+
+test('POST_TEST requires its latest question set to be both published and authorized', async () => {
+	const state = setup({ postTestSet: { is_published: true, is_authorized: false } });
+	try {
+		await assert.rejects(() => assertExamEligibility({ actor, exam, stage: 'POST_TEST' }), {
+			code: 'POST_TEST_NOT_AVAILABLE',
+			statusCode: 409,
+		});
 	} finally { state.restore(); }
 });
 
