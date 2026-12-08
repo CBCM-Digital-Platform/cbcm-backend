@@ -80,7 +80,7 @@ describe('Dedicated Exam Swagger documentation', () => {
     for (const [operation, label] of protectedOperations) {
       assert.deepEqual(operation.security, [{ bearerAuth: [] }], `${label} should declare bearer security`);
     }
-    assert.match(doc.paths['/api/v1/exams/{examId}/{stage}/answer-key'].get.description, /Mentors and mentees are denied/);
+    assert.match(doc.paths['/api/v1/exams/{examId}/{stage}/answer-key'].get.description, /Facility Admins, mentors, and mentees are denied/);
     assert.match(doc.paths['/api/v1/exams/{examId}/mentees/{menteeId}/grant-post-test-access'].post.description, /PRE_TEST.*required published modules.*published and authorized/);
     assert.equal(doc.paths['/api/v1/exams/{examId}/mentees/{menteeId}/grant-post-test-access'].post.requestBody, undefined);
     assert.equal(
@@ -116,6 +116,13 @@ describe('Dedicated Exam Swagger documentation', () => {
     assert.match(examPage.text, /CBCM Examination Management API Documentation/);
     const { swaggerSpec } = require('../../src/config/swagger');
     assert.ok(swaggerSpec.paths['/api/v1/exams/import']);
+    const listOperation = swaggerSpec.paths['/api/v1/exams'].get;
+    assert.match(listOperation.description, /Mentors can list only examinations matching their active cycle and thematic-area assignments/);
+    assert.equal(listOperation.responses['200'].content['application/json'].schema.oneOf[1].$ref, '#/components/schemas/MentorExamSummaryResponse');
+    assert.match(swaggerSpec.paths['/api/v1/exams/{examId}'].get.description, /System Admins only/);
+    const mentorSummarySchema = swaggerSpec.components.schemas.MentorExamSummary.properties;
+    assert.equal(mentorSummarySchema.questionSets, undefined);
+    assert.equal(mentorSummarySchema.questions, undefined);
     assert.ok(swaggerSpec.paths['/api/v1/exams/{examId}/submit']);
     assert.ok(swaggerSpec.paths['/api/v1/exams/{examId}/mentees/{menteeId}/grant-post-test-access']);
     assert.ok(swaggerSpec.paths['/api/v1/exams/{examId}/mentees/{menteeId}/post-test-access']);

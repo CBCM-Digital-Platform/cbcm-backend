@@ -2,29 +2,31 @@ const AppError = require('../errors/app-error');
 const Role = require('../enums/role.enum');
 const { sequelize } = require('../models');
 const repository = require('../repositories/exams.repository');
-const { toExamSummary, toExamDetails } = require('../dtos/response/exam-management.response.dto');
+const { toExamSummary, toMentorExamSummary, toExamDetails } = require('../dtos/response/exam-management.response.dto');
 
 const roleOf = (actor) => String(actor?.role || '').toLowerCase();
 
 async function listExams(actor) {
 	const role = roleOf(actor);
-	const facilityId = role === Role.FACILITY_ADMIN ? actor.facility_id : undefined;
-	if (role === Role.FACILITY_ADMIN && facilityId == null) throw new AppError('Facility scope is required.', 403, 'FORBIDDEN');
-	return (await repository.findExams({ facilityId })).map(toExamSummary);
+	if (role === Role.ADMIN) {
+		return (await repository.findExams()).map(toExamSummary);
+	}
+	if (role === Role.MENTOR) {
+		const mentorId = Number(actor?.id);
+		if (!Number.isSafeInteger(mentorId) || mentorId <= 0) {
+			throw new AppError('Mentor identity is required to list assigned examinations.', 403, 'FORBIDDEN');
+		}
+		return (await repository.findExamsForMentor(mentorId)).map(toMentorExamSummary);
+	}
+	throw new AppError('You do not have permission to list examinations.', 403, 'FORBIDDEN');
 }
 
 async function getExam(examId, actor) {
 	const role = roleOf(actor);
-	if (![Role.ADMIN, Role.FACILITY_ADMIN].includes(role)) {
+	if (role !== Role.ADMIN) {
 		throw new AppError('You do not have permission to access Exam question content.', 403, 'FORBIDDEN');
 	}
-	let exam;
-	if (role === Role.FACILITY_ADMIN) {
-		if (actor.facility_id == null) throw new AppError('Facility scope is required.', 403, 'FORBIDDEN');
-		exam = await repository.findExamDetailsById(examId, { facilityId: actor.facility_id });
-	} else {
-		exam = await repository.findExamDetailsById(examId);
-	}
+	const exam = await repository.findExamDetailsById(examId);
 	if (!exam) throw new AppError('Exam was not found.', 404, 'EXAM_NOT_FOUND');
 	return toExamDetails(exam);
 }

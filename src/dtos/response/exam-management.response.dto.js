@@ -11,6 +11,26 @@ function toExamSummary(exam) {
 	};
 }
 
+function toMentorExamSummary(exam) {
+	const postTest = (exam.questionSets || []).find((set) => set.stage === 'POST_TEST');
+	return {
+		id: exam.id,
+		title: exam.title,
+		cycleId: exam.cycle_id,
+		cycle: exam.cycle ? { id: exam.cycle.id, name: exam.cycle.name, status: exam.cycle.status } : null,
+		thematicAreaId: exam.thematic_area_id,
+		thematicArea: exam.thematicArea
+			? { id: exam.thematicArea.id, code: exam.thematicArea.code, name: exam.thematicArea.name }
+			: null,
+		postTest: {
+			stage: 'POST_TEST',
+			exists: Boolean(postTest),
+			isPublished: Boolean(postTest?.is_published),
+			isAuthorized: Boolean(postTest?.is_authorized),
+		},
+	};
+}
+
 function toExamDetails(exam) {
 	return {
 		...toExamSummary(exam),
@@ -31,4 +51,4 @@ function toExamDetails(exam) {
 	};
 }
 
-module.exports = { toExamSummary, toExamDetails };
+module.exports = { toExamSummary, toMentorExamSummary, toExamDetails };
