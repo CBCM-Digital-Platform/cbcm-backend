@@ -19,7 +19,9 @@ describe('Dedicated Exam Swagger documentation', () => {
       '/api/v1/exams/questions',
       '/api/v1/exams/{examId}',
       '/api/v1/exams/{examId}/authorize',
+      '/api/v1/exams/{examId}/mentees/{menteeId}/grant-post-test-access',
       '/api/v1/exams/{examId}/my-results',
+      '/api/v1/exams/{examId}/mentees/{menteeId}/post-test-access',
       '/api/v1/exams/{examId}/publish',
       '/api/v1/exams/{examId}/submit',
       '/api/v1/exams/{examId}/{stage}/answer-key',
@@ -66,6 +68,8 @@ describe('Dedicated Exam Swagger documentation', () => {
       [doc.paths['/api/v1/exams/import'].post, 'POST import'],
       [doc.paths['/api/v1/exams/{examId}/{stage}/answer-key'].get, 'GET answer key'],
       [doc.paths['/api/v1/exams/{examId}/{stage}/answer-key'].put, 'PUT answer key'],
+      [doc.paths['/api/v1/exams/{examId}/mentees/{menteeId}/post-test-access'].get, 'GET POST_TEST access status'],
+      [doc.paths['/api/v1/exams/{examId}/mentees/{menteeId}/grant-post-test-access'].post, 'POST grant POST_TEST access'],
       [doc.paths['/api/v1/exams/{examId}/publish'].post, 'POST publish'],
       [doc.paths['/api/v1/exams/{examId}/authorize'].post, 'POST authorize'],
       [doc.paths['/api/v1/exams/{examId}/submit'].post, 'POST submit'],
@@ -76,6 +80,17 @@ describe('Dedicated Exam Swagger documentation', () => {
     for (const [operation, label] of protectedOperations) {
       assert.deepEqual(operation.security, [{ bearerAuth: [] }], `${label} should declare bearer security`);
     }
+    assert.match(doc.paths['/api/v1/exams/{examId}/{stage}/answer-key'].get.description, /Mentors and mentees are denied/);
+    assert.match(doc.paths['/api/v1/exams/{examId}/mentees/{menteeId}/grant-post-test-access'].post.description, /PRE_TEST.*required published modules.*published and authorized/);
+    assert.equal(doc.paths['/api/v1/exams/{examId}/mentees/{menteeId}/grant-post-test-access'].post.requestBody, undefined);
+    assert.equal(
+      doc.paths['/api/v1/exams/{examId}/mentees/{menteeId}/post-test-access'].get.responses['200'].content['application/json'].schema.$ref,
+      '#/components/schemas/PostTestAccessStatusResponse',
+    );
+    assert.equal(
+      doc.paths['/api/v1/exams/{examId}/mentees/{menteeId}/grant-post-test-access'].post.responses['201'].content['application/json'].schema.$ref,
+      '#/components/schemas/PostTestAccessGrantResponse',
+    );
   });
 
   it('keeps the main API documentation free of retired Quiz paths', () => {
@@ -102,6 +117,8 @@ describe('Dedicated Exam Swagger documentation', () => {
     const { swaggerSpec } = require('../../src/config/swagger');
     assert.ok(swaggerSpec.paths['/api/v1/exams/import']);
     assert.ok(swaggerSpec.paths['/api/v1/exams/{examId}/submit']);
+    assert.ok(swaggerSpec.paths['/api/v1/exams/{examId}/mentees/{menteeId}/grant-post-test-access']);
+    assert.ok(swaggerSpec.paths['/api/v1/exams/{examId}/mentees/{menteeId}/post-test-access']);
     assert.equal(Object.keys(swaggerSpec.paths).some((path) => path.toLowerCase().includes('quiz')), false);
     assert.equal(swaggerSpec.tags.some((tag) => /quiz|answer key/i.test(tag.name)), false);
     assert.equal(Object.keys(swaggerSpec.components.schemas).some((name) => /quiz/i.test(name)), false);

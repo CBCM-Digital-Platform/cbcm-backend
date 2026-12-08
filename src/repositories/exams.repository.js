@@ -1,5 +1,5 @@
 const { Op } = require('sequelize');
-const { Exam, ExamQuestionSet, ExamQuestion, ExamOption, ExamAnswerKey, ExamAttempt, ExamResult, ThematicArea, MentorshipCycle, CycleThematicArea, CycleFacility, Assignment, ExamSubmission, ExamSubmissionAnswer, ExamSubmissionResult } = require('../models');
+const { Exam, ExamQuestionSet, ExamQuestion, ExamOption, ExamAnswerKey, ExamAttempt, ExamResult, ThematicArea, MentorshipCycle, CycleThematicArea, CycleFacility, Assignment, ExamSubmission, ExamSubmissionAnswer, ExamSubmissionResult, ExamPostTestAccessGrant } = require('../models');
 
 function findThematicArea(id, options = {}) {
 	return ThematicArea.findByPk(id, options);
@@ -66,11 +66,12 @@ async function replaceAnswerKeys(questionSetId, rows, transaction) {
 	return ExamAnswerKey.findAll({ where: { question_set_id: questionSetId }, transaction });
 }
 
-async function findExamById(id) {
-	const canonicalExamId = await resolveCanonicalExamId(id);
+async function findExamById(id, transaction) {
+	const canonicalExamId = await resolveCanonicalExamId(id, transaction);
 	if (canonicalExamId == null) return null;
 	return Exam.findByPk(canonicalExamId, {
 		attributes: ['id', 'title', 'cycle_id', 'thematic_area_id'],
+		transaction,
 	});
 }
 
@@ -125,10 +126,10 @@ function updateQuestionSetStatus(id, values) {
 	return ExamQuestionSet.update(values, { where: { id }, returning: true });
 }
 
-async function findQuestionSetForPublication({ examId, stage }) {
-	const canonicalExamId = await resolveCanonicalExamId(examId);
+async function findQuestionSetForPublication({ examId, stage }, transaction) {
+	const canonicalExamId = await resolveCanonicalExamId(examId, transaction);
 	if (canonicalExamId == null) return null;
-	return ExamQuestionSet.findOne({ where: { exam_id: canonicalExamId, stage }, order: [['version', 'DESC']] });
+	return ExamQuestionSet.findOne({ where: { exam_id: canonicalExamId, stage }, order: [['version', 'DESC']], transaction });
 }
 
 function cycleScopeInclude(facilityId) {
@@ -168,11 +169,38 @@ async function findExamDetailsById(id, { facilityId } = {}) {
 	});
 }
 
-function findMentorExamAssignment({ mentorId, cycleId, thematicAreaId }) {
-	return Assignment.findOne({ where: { mentor_id: mentorId, cycle_id: cycleId, thematic_area_id: thematicAreaId, status: { [Op.in]: ['assigned', 'active'] }, unassigned_at: null }, attributes: ['id'] });
+function findMentorExamAssignment({ mentorId, cycleId, thematicAreaId, facilityId }, transaction) {
+	return Assignment.findOne({
+		where: {
+			mentor_id: mentorId,
+			cycle_id: cycleId,
+			thematic_area_id: thematicAreaId,
+			...(facilityId == null ? {} : { facility_id: facilityId }),
+			status: { [Op.in]: ['assigned', 'active'] },
+			unassigned_at: null,
+		},
+		attributes: ['id', 'mentor_id', 'facility_id', 'cycle_id', 'thematic_area_id'],
+		transaction,
+	});
 }
 
-function findMenteeExamAssignment({ menteeId, cycleId, thematicAreaId, facilityId }) {
+function findMentorMenteeExamAssignment({ mentorId, menteeId, cycleId, thematicAreaId, facilityId }, transaction) {
+	return Assignment.findOne({
+		where: {
+			mentor_id: mentorId,
+			mentee_id: menteeId,
+			cycle_id: cycleId,
+			thematic_area_id: thematicAreaId,
+			facility_id: facilityId,
+			status: { [Op.in]: ['assigned', 'active'] },
+			unassigned_at: null,
+		},
+		attributes: ['id', 'mentor_id', 'mentee_id', 'facility_id', 'cycle_id', 'thematic_area_id'],
+		transaction,
+	});
+}
+
+function findMenteeExamAssignment({ menteeId, cycleId, thematicAreaId, facilityId }, transaction) {
 	return Assignment.findOne({
 		where: {
 			mentee_id: menteeId,
@@ -183,6 +211,7 @@ function findMenteeExamAssignment({ menteeId, cycleId, thematicAreaId, facilityI
 			unassigned_at: null,
 		},
 		attributes: ['id', 'mentee_id', 'facility_id', 'cycle_id', 'thematic_area_id'],
+		transaction,
 	});
 }
 
@@ -232,6 +261,14 @@ function findSubmission({ examId, menteeId, stage }, transaction) {
 	return ExamSubmission.findOne({ where: { exam_id: examId, mentee_id: menteeId, stage }, transaction });
 }
 
+function findPostTestAccessGrant({ examId, menteeId }, transaction) {
+	return ExamPostTestAccessGrant.findOne({ where: { exam_id: examId, mentee_id: menteeId }, transaction });
+}
+
+function createPostTestAccessGrant(data, transaction) {
+	return ExamPostTestAccessGrant.create(data, { transaction });
+}
+
 function createSubmission(data, transaction) {
 	return ExamSubmission.create(data, { transaction });
 }
@@ -277,10 +314,13 @@ module.exports = {
 	findExams,
 	findExamDetailsById,
 	findMentorExamAssignment,
+	findMentorMenteeExamAssignment,
 	findMenteeExamAssignment,
 	findPublishedExams,
 	findPublishedExamForSubmission,
 	findSubmission,
+	findPostTestAccessGrant,
+	createPostTestAccessGrant,
 	createSubmission,
 	createSubmissionAnswers,
 	createSubmissionResult,

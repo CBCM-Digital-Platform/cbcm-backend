@@ -15,16 +15,15 @@ async function listExams(actor) {
 
 async function getExam(examId, actor) {
 	const role = roleOf(actor);
+	if (![Role.ADMIN, Role.FACILITY_ADMIN].includes(role)) {
+		throw new AppError('You do not have permission to access Exam question content.', 403, 'FORBIDDEN');
+	}
 	let exam;
 	if (role === Role.FACILITY_ADMIN) {
 		if (actor.facility_id == null) throw new AppError('Facility scope is required.', 403, 'FORBIDDEN');
 		exam = await repository.findExamDetailsById(examId, { facilityId: actor.facility_id });
 	} else {
 		exam = await repository.findExamDetailsById(examId);
-		if (role === Role.MENTOR && exam) {
-			const assignment = await repository.findMentorExamAssignment({ mentorId: actor.id, cycleId: exam.cycle_id, thematicAreaId: exam.thematic_area_id });
-			if (!assignment) exam = null;
-		}
 	}
 	if (!exam) throw new AppError('Exam was not found.', 404, 'EXAM_NOT_FOUND');
 	return toExamDetails(exam);

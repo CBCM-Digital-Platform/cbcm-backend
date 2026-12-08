@@ -10,14 +10,9 @@ const validStage = (stage) => {
 	return value;
 };
 
-function assertAnswerKeyResponseAccess(actor, exam) {
+function assertAnswerKeyResponseAccess(actor) {
 	const role = normalize(actor?.role);
-	if (role === Role.MENTEE) throw new AppError('Mentees cannot access examination Answer Keys.', 403, 'FORBIDDEN');
-	if (role === Role.MENTOR) return repository.findMentorExamAssignment({ mentorId: actor.id, cycleId: exam.cycle_id, thematicAreaId: exam.thematic_area_id }).then((assignment) => {
-		if (!assignment) throw new AppError('You are not assigned to this Exam scope.', 403, 'FORBIDDEN');
-	});
 	if (![Role.ADMIN, Role.FACILITY_ADMIN].includes(role)) throw new AppError('You do not have permission to access this Answer Key.', 403, 'FORBIDDEN');
-	return Promise.resolve();
 }
 
 function mapSet(set) {
@@ -42,6 +37,7 @@ function mapSet(set) {
 }
 
 async function findSet(examId, stage, actor) {
+	assertAnswerKeyResponseAccess(actor);
 	const set = await repository.findQuestionSetForAnswerKey({ examId, stage });
 	if (!set) throw new AppError('Question set was not found for this Exam stage.', 404, 'EXAM_QUESTION_SET_NOT_FOUND');
 	const exam = set.exam?.get ? set.exam.get({ plain: true }) : set.exam;
@@ -50,7 +46,6 @@ async function findSet(examId, stage, actor) {
 			throw new AppError('This Exam is outside your facility scope.', 403, 'FORBIDDEN');
 		}
 	}
-	await assertAnswerKeyResponseAccess(actor, exam);
 	return set;
 }
 

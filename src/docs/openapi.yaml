@@ -5390,7 +5390,7 @@ paths:
     get:
       tags: [Exams]
       summary: Retrieve examination questions for the authenticated mentee
-      description: Returns the published and authorized PRE_TEST or POST_TEST examination matching the requested cycle and thematic area. The mentee must have an active assignment in the same facility, cycle, and thematic area. Correct-answer information is never returned.
+      description: Returns the published and authorized PRE_TEST or POST_TEST examination matching the requested cycle and thematic area. The mentee must have an active assignment in the same facility, cycle, and thematic area. PRE_TEST has no module-completion or mentor-approval prerequisite. POST_TEST additionally requires PRE_TEST submission, confirmed completion of required published modules, and explicit access granted by the assigned mentor. Correct-answer information is never returned.
       operationId: getExamQuestions
       security:
         - bearerAuth: []
@@ -5455,7 +5455,7 @@ paths:
     get:
       tags: [Exams]
       summary: Retrieve an examination by ID
-      description: Returns examination metadata, ordered questions, and ordered options for an authorized management role. Correct-answer fields are never returned.
+      description: Returns examination metadata, ordered questions, and ordered options for Admins and in-scope Facility Admins. Mentors cannot retrieve question content. Correct-answer fields are never returned.
       operationId: getExam
       security:
         - bearerAuth: []
@@ -7074,7 +7074,7 @@ paths:
   /api/v1/resources:
     get:
       summary: List learning resources
-      description: Retrieves resources with category and examination-stage filters. System Admin can view all resources; Facility Admin is scoped to thematic areas in their facility; Mentors require an active thematic-area assignment and a published, authorized module. Mentors need the separate answer-key permission for ANSWER_KEY. Mentees can view only individually assigned resources, excluding FACILITATOR_GUIDE and ANSWER_KEY.
+      description: Retrieves resources with category and examination-stage filters. System Admin can view all resources; Facility Admin is scoped to thematic areas in their facility; Mentors require an active thematic-area assignment and a published, authorized module, but cannot access EXAMINATION or ANSWER_KEY resources. Mentees can view only individually assigned resources, excluding FACILITATOR_GUIDE and ANSWER_KEY.
       tags:
         - Resources
       security:
@@ -7259,7 +7259,7 @@ paths:
   /api/v1/resources/{id}:
     get:
       summary: Get learning resource details
-      description: Retrieves Resource metadata and associated file details. Facility Admin reads are facility-scoped; mentors require active thematic-area assignment and published/authorized modules; ANSWER_KEY additionally requires the separate answer-key permission; mentees require an active ResourceAssignment and cannot access FACILITATOR_GUIDE or ANSWER_KEY.
+      description: Retrieves Resource metadata and associated file details. Facility Admin reads are facility-scoped; mentors require active thematic-area assignment and published/authorized modules and cannot access EXAMINATION or ANSWER_KEY resources; mentees require an active ResourceAssignment and cannot access FACILITATOR_GUIDE or ANSWER_KEY.
       tags:
         - Resources
       security:

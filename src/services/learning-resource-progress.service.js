@@ -71,12 +71,13 @@ function calculateResourceProgress(requiredResources, assignments) {
 	};
 }
 
-async function getValidContexts({ menteeId, module }) {
+async function getValidContexts({ menteeId, module, facilityId, transaction }) {
 	if (!module.thematic_area_id) return [];
 	const assignments = await models.Assignment.findAll({
 		where: {
 			mentee_id: menteeId,
 			thematic_area_id: module.thematic_area_id,
+			...(facilityId == null ? {} : { facility_id: facilityId }),
 			status: { [Op.in]: ['assigned', 'active'] },
 			unassigned_at: null,
 			facility_id: { [Op.ne]: null },
@@ -84,6 +85,7 @@ async function getValidContexts({ menteeId, module }) {
 		},
 		attributes: ['facility_id', 'cycle_id', 'thematic_area_id'],
 		order: [['assigned_at', 'DESC'], ['id', 'DESC']],
+		transaction,
 	});
 	const candidates = [...new Map(assignments
 		.filter((entry) => positiveId(entry.facility_id)
@@ -99,10 +101,12 @@ async function getValidContexts({ menteeId, module }) {
 		models.CycleFacility.findAll({
 			where: { cycle_id: { [Op.in]: cycleIds }, facility_id: { [Op.in]: facilityIds } },
 			attributes: ['cycle_id', 'facility_id'],
+			transaction,
 		}),
 		models.CycleThematicArea.findAll({
 			where: { cycle_id: { [Op.in]: cycleIds }, thematic_area_id: { [Op.in]: thematicAreaIds } },
 			attributes: ['cycle_id', 'thematic_area_id'],
+			transaction,
 		}),
 	]);
 	const validFacilityPairs = new Set(cycleFacilities.map((entry) => (
@@ -117,16 +121,16 @@ async function getValidContexts({ menteeId, module }) {
 	));
 }
 
-async function resolveContext({ menteeId, module, cycleId }) {
+async function resolveContext({ menteeId, module, cycleId, facilityId, transaction }) {
 	if (!positiveId(menteeId)) throw new AppError('Mentee context is invalid.', 400, 'VALIDATION_ERROR');
 	if (cycleId != null && !positiveId(cycleId)) {
 		throw new AppError('cycleId must be a positive integer.', 400, 'VALIDATION_ERROR');
 	}
-	const mentee = await models.User.findByPk(menteeId, { attributes: ['id', 'role'] });
+	const mentee = await models.User.findByPk(menteeId, { attributes: ['id', 'role'], transaction });
 	if (!mentee || String(mentee.role).toLowerCase() !== 'mentee') {
 		throw new AppError('Mentee not found.', 404, 'NOT_FOUND');
 	}
-	const contexts = await getValidContexts({ menteeId, module });
+	const contexts = await getValidContexts({ menteeId, module, facilityId, transaction });
 	const selected = cycleId == null
 		? contexts
 		: contexts.filter((entry) => Number(entry.cycle_id) === Number(cycleId));
@@ -179,12 +183,13 @@ async function calculateProgress({ menteeId, module, context, transaction }) {
 	};
 }
 
-async function getProgress({ menteeId, module, cycleId }) {
-	const context = await resolveContext({ menteeId, module, cycleId });
+async function getProgress({ menteeId, module, cycleId, facilityId, transaction }) {
+	const context = await resolveContext({ menteeId, module, cycleId, facilityId, transaction });
 	const [calculation, progress] = await Promise.all([
-		calculateProgress({ menteeId, module, context }),
+		calculateProgress({ menteeId, module, context, transaction }),
 		models.LearningModuleProgress.findOne({
 			where: { mentee_id: menteeId, module_id: module.id, cycle_id: context.cycle_id },
+			transaction,
 		}),
 	]);
 	return {

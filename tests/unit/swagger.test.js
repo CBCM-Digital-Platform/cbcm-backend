@@ -56,11 +56,17 @@ describe('Swagger / OpenAPI Configuration Validation', () => {
 
 		const protectedOperations = [
 			[swaggerSpec.paths['/api/v1/exams/questions'].get, 'GET questions'],
+			[swaggerSpec.paths['/api/v1/exams'].get, 'GET exams'],
 			[swaggerSpec.paths['/api/v1/exams/import'].post, 'POST import'],
+			[swaggerSpec.paths['/api/v1/exams/{examId}/{stage}/answer-key'].get, 'GET answer key'],
+			[swaggerSpec.paths['/api/v1/exams/{examId}/{stage}/answer-key'].put, 'PUT answer key'],
 			[swaggerSpec.paths['/api/v1/exams/{examId}/publish'].post, 'POST publish'],
 			[swaggerSpec.paths['/api/v1/exams/{examId}/authorize'].post, 'POST authorize'],
+			[swaggerSpec.paths['/api/v1/exams/{examId}/mentees/{menteeId}/post-test-access'].get, 'GET POST_TEST access status'],
+			[swaggerSpec.paths['/api/v1/exams/{examId}/mentees/{menteeId}/grant-post-test-access'].post, 'POST grant POST_TEST access'],
 			[swaggerSpec.paths['/api/v1/exams/{examId}/submit'].post, 'POST submit'],
 			[swaggerSpec.paths['/api/v1/exams/{examId}/my-results'].get, 'GET my results'],
+			[swaggerSpec.paths['/api/v1/exams/{examId}'].get, 'GET exam detail'],
 			[swaggerSpec.paths['/api/v1/exams/{examId}'].delete, 'DELETE exam'],
 		];
 
@@ -111,12 +117,15 @@ describe('Swagger / OpenAPI Configuration Validation', () => {
 		const { swaggerSpec } = require('../../src/config/swagger');
 		assert.ok(swaggerSpec.paths['/api/v1/exams/{examId}/submit']);
 		assert.ok(swaggerSpec.paths['/api/v1/exams/{examId}/my-results']);
+		assert.ok(swaggerSpec.paths['/api/v1/exams/{examId}/mentees/{menteeId}/post-test-access']);
+		assert.ok(swaggerSpec.paths['/api/v1/exams/{examId}/mentees/{menteeId}/grant-post-test-access']);
 		assert.ok(swaggerSpec.paths['/api/v1/learning/modules/{moduleId}/mentees/{menteeId}/access']);
 		const request = require('supertest');
 		const app = require('../../src/app');
 		const mainSpecScript = await request(app).get('/api/docs/swagger-ui-init.js');
 		assert.equal(mainSpecScript.status, 200);
 		assert.match(mainSpecScript.text, /\/api\/v1\/exams\/\{examId\}\/submit/);
+		assert.match(mainSpecScript.text, /\/api\/v1\/exams\/\{examId\}\/mentees\/\{menteeId\}\/grant-post-test-access/);
 		assert.match(mainSpecScript.text, /\/api\/v1\/learning\/modules\/\{moduleId\}\/mentees/);
 		assert.doesNotMatch(mainSpecScript.text, /\/api\/v1\/learning\/[^"]*quiz/i);
 	});
