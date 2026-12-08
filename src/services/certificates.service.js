@@ -104,11 +104,13 @@ async function issueCertificate(payload, actor) {
 
 	// Generate a minimal PDF and store it via the storage provider
 	let stored = null;
+	let storageProvider = null;
 	try {
 		const pdfBuffer = Buffer.from(
 			'%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R >>\nendobj\n4 0 obj\n<< /Length 44 >>\nstream\nBT /F1 12 Tf 100 700 Td (Certificate) Tj ET\nendstream\nendobj\nxref\n0 5\n0000000000 65535 f \n0000000009 0000000058 0000000115 0000000178 0000000224 \ntrailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n284\n%%EOF\n'
 		);
-		stored = await storage.getStorageProvider().store({ body: pdfBuffer, mimeType: 'application/pdf' });
+		storageProvider = storage.getStorageProvider();
+		stored = await storageProvider.store({ body: pdfBuffer, mimeType: 'application/pdf', context: 'certificates' });
 	} catch (error) {
 		await repository.destroy(certificate.id).catch(() => {});
 		throw new AppError('Unable to generate or store the certificate PDF.', 500, 'PDF_GENERATION_FAILED');
@@ -116,6 +118,8 @@ async function issueCertificate(payload, actor) {
 
 	await repository.update(certificate.id, {
 		pdf_url: stored.storageKey,
+		pdf_storage_provider: storageProvider?.name || stored.provider || null,
+		pdf_resource_type: stored.resourceType || null,
 	});
 
 	const issued = await repository.findById(certificate.id);

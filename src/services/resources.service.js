@@ -957,7 +957,11 @@ async function openResourceFile(id, actor) {
 	if (!file) {
 		throw new AppError('Referenced file does not exist.', 404, 'FILE_NOT_FOUND');
 	}
-	const opened = await storage.getStorageProvider().open(file.storage_key);
+	const provider = storage.getStorageProviderForRecord(file);
+	const opened = await provider.open(file.storage_key, {
+		resourceType: file.cloudinary_resource_type ?? file.cloudinaryResourceType ?? null,
+		format: file.cloudinary_format ?? file.cloudinaryFormat ?? null,
+	});
 	return {
 		mimeType: file.mime_type,
 		sizeBytes: opened.sizeBytes || Number(file.size_bytes || 0),
