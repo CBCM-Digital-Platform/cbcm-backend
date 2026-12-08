@@ -36,13 +36,14 @@ function fakeCloudinaryClient({ uploadResult, destroyResult, uploadError, destro
 							done(uploadError);
 							return callback();
 						}
-						done(null, uploadResult || {
+						done(null, {
 							public_id: `${options.folder}/${options.public_id}`,
 							asset_id: 'asset-123',
 							resource_type: 'image',
 							format: 'pdf',
 							bytes,
 							secure_url: 'https://res.cloudinary.com/demo/image/authenticated/s--sig--/v1/demo.pdf',
+							...uploadResult,
 						});
 						callback();
 					},
@@ -76,8 +77,15 @@ const providerWith = (client, extra = {}) => createCloudinaryStorageProvider({
 	maxFileSizeBytes: extra.maxFileSizeBytes,
 });
 
-test('cloudinary provider stores a PDF as an authenticated auto-typed asset in a mapped folder', async () => {
-	const client = fakeCloudinaryClient();
+test('cloudinary provider stores a PDF as an authenticated raw asset in a mapped folder', async () => {
+	const client = fakeCloudinaryClient({
+		uploadResult: {
+			asset_id: 'asset-123',
+			resource_type: 'raw',
+			format: 'pdf',
+			secure_url: 'https://res.cloudinary.com/demo/raw/authenticated/s--sig--/v1/demo.pdf',
+		},
+	});
 	const provider = providerWith(client);
 	const body = Buffer.from('%PDF-1.4 fake');
 
@@ -85,7 +93,7 @@ test('cloudinary provider stores a PDF as an authenticated auto-typed asset in a
 
 	assert.equal(client.calls.upload.length, 1);
 	const { options } = client.calls.upload[0];
-	assert.equal(options.resource_type, 'auto');
+	assert.equal(options.resource_type, 'raw');
 	assert.equal(options.type, 'authenticated');
 	assert.equal(options.folder, 'CBCM/resources');
 	assert.match(options.public_id, /^[0-9a-f-]{36}$/);
@@ -97,9 +105,25 @@ test('cloudinary provider stores a PDF as an authenticated auto-typed asset in a
 	assert.equal(stored.storageKey, 'CBCM/resources/' + options.public_id);
 	assert.equal(stored.publicId, stored.storageKey);
 	assert.equal(stored.assetId, 'asset-123');
-	assert.equal(stored.resourceType, 'image');
+	assert.equal(stored.resourceType, 'raw');
 	assert.equal(stored.format, 'pdf');
 	assert.equal(stored.sizeBytes, body.length);
+});
+
+test('cloudinary provider picks resource_type from mime type', async () => {
+	const cases = [
+		['application/pdf', 'raw'],
+		['application/vnd.openxmlformats-officedocument.presentationml.presentation', 'raw'],
+		['video/mp4', 'video'],
+		['audio/mpeg', 'video'],
+		['image/png', 'image'],
+	];
+	for (const [mimeType, expected] of cases) {
+		const client = fakeCloudinaryClient();
+		const provider = providerWith(client);
+		await provider.store({ body: Buffer.from('x'), mimeType });
+		assert.equal(client.calls.upload[0].options.resource_type, expected, mimeType);
+	}
 });
 
 test('cloudinary provider maps contexts to controlled folders and rejects unsafe ones', async () => {

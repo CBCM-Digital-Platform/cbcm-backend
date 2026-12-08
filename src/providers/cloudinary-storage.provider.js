@@ -55,6 +55,16 @@ function assertPublicId(publicId) {
 	return id;
 }
 
+function resourceTypeForMime(mimeType) {
+	const mime = String(mimeType || '').toLowerCase();
+	if (mime.startsWith('video/') || mime.startsWith('audio/')) return 'video';
+	if (mime.startsWith('image/')) return 'image';
+	// Documents (PDF, PPT/PPTX, DOCX, ...) must be stored as raw assets:
+	// Cloudinary classifies PDFs as "image", but authenticated image delivery
+	// only serves derived formats (png/jpg) — never the original bytes.
+	return 'raw';
+}
+
 function deliveryOptions({ resourceType, format, secure }) {
 	const options = {
 		resource_type: resourceType || 'image',
@@ -99,7 +109,7 @@ function createCloudinaryStorageProvider(options = {}) {
 		try {
 			result = await new Promise((resolve, reject) => {
 				const uploadStream = sdkClient.uploader.upload_stream({
-					resource_type: 'auto',
+					resource_type: resourceTypeForMime(mimeType),
 					type: 'authenticated',
 					folder,
 					public_id: publicId,
