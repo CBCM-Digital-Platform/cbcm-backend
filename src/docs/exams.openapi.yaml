@@ -94,7 +94,7 @@ paths:
     get:
       tags: [Exams]
       summary: View the stage-specific Exam Answer Key
-      description: Only Admins and in-scope Facility Admins may view correct answers. Mentors and mentees are denied. Answers remain associated with the corresponding PRE_TEST or POST_TEST question set.
+      description: Only System Admins may view correct answers. Facility Admins, mentors, and mentees are denied. Answers remain associated with the corresponding PRE_TEST or POST_TEST question set.
       security:
         - bearerAuth: []
       parameters:
@@ -116,7 +116,7 @@ paths:
     put:
       tags: [Exams]
       summary: Replace correct answers for a stage question set
-      description: Only Admins and in-scope Facility Admins may replace correct answers. Mentors and mentees are denied. Provide exactly one correct option belonging to each question in the selected PRE_TEST or POST_TEST set. The operation is transactional.
+      description: Only System Admins may replace correct answers. Facility Admins, mentors, and mentees are denied. Provide exactly one correct option belonging to each question in the selected PRE_TEST or POST_TEST set. The operation is transactional.
       security:
         - bearerAuth: []
       parameters:

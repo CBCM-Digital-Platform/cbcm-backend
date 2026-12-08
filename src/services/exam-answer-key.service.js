@@ -12,7 +12,7 @@ const validStage = (stage) => {
 
 function assertAnswerKeyResponseAccess(actor) {
 	const role = normalize(actor?.role);
-	if (![Role.ADMIN, Role.FACILITY_ADMIN].includes(role)) throw new AppError('You do not have permission to access this Answer Key.', 403, 'FORBIDDEN');
+	if (role !== Role.ADMIN) throw new AppError('Only a System Admin can access this Answer Key.', 403, 'FORBIDDEN');
 }
 
 function mapSet(set) {
@@ -40,12 +40,6 @@ async function findSet(examId, stage, actor) {
 	assertAnswerKeyResponseAccess(actor);
 	const set = await repository.findQuestionSetForAnswerKey({ examId, stage });
 	if (!set) throw new AppError('Question set was not found for this Exam stage.', 404, 'EXAM_QUESTION_SET_NOT_FOUND');
-	const exam = set.exam?.get ? set.exam.get({ plain: true }) : set.exam;
-	if (normalize(actor?.role) === Role.FACILITY_ADMIN) {
-		if (actor.facility_id == null || !await repository.findExamDetailsById(examId, { facilityId: actor.facility_id })) {
-			throw new AppError('This Exam is outside your facility scope.', 403, 'FORBIDDEN');
-		}
-	}
 	return set;
 }
 

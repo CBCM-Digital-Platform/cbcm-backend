@@ -17,15 +17,22 @@ const stageSet = () => ({
 	],
 });
 
-test('Answer Key is stage-specific for admins and denies mentors and mentees', async () => {
+test('Answer Key is stage-specific for System Admins only', async () => {
 	const original = repository.findQuestionSetForAnswerKey;
-	repository.findQuestionSetForAnswerKey = async ({ stage }) => ({ ...stageSet(), stage });
+	let lookups = 0;
+	repository.findQuestionSetForAnswerKey = async ({ stage }) => { lookups += 1; return { ...stageSet(), stage }; };
 	try {
 		const result = await service.getAnswerKey({ examId: 3, stage: 'post_test', actor: { id: 1, role: 'admin' } });
 		assert.equal(result.stage, 'POST_TEST');
 		assert.equal(result.questions.length, 2);
-		await assert.rejects(() => service.getAnswerKey({ examId: 3, stage: 'POST_TEST', actor: { id: 6, role: 'mentor' } }), { code: 'FORBIDDEN' });
-		await assert.rejects(() => service.getAnswerKey({ examId: 3, stage: 'POST_TEST', actor: { id: 7, role: 'mentee' } }), { code: 'FORBIDDEN' });
+		for (const actor of [
+			{ id: 2, role: 'facility_admin', facility_id: 9 },
+			{ id: 6, role: 'mentor' },
+			{ id: 7, role: 'mentee' },
+		]) {
+			await assert.rejects(() => service.getAnswerKey({ examId: 3, stage: 'POST_TEST', actor }), { code: 'FORBIDDEN' });
+		}
+		assert.equal(lookups, 1, 'unauthorized roles must be rejected before answer-key data is queried');
 	} finally {
 		repository.findQuestionSetForAnswerKey = original;
 	}
@@ -42,6 +49,12 @@ test('Answer Key update requires exactly one valid correct option per question a
 	try {
 		await assert.rejects(() => service.updateAnswerKey({ examId: 3, stage: 'POST_TEST', actor: { id: 1, role: 'admin' }, answers: [{ questionId: 31, correctOptionId: 41 }] }), { code: 'VALIDATION_ERROR' });
 		await assert.rejects(() => service.updateAnswerKey({ examId: 3, stage: 'POST_TEST', actor: { id: 1, role: 'admin' }, answers: [{ questionId: 31, correctOptionId: 44 }, { questionId: 32, correctOptionId: 43 }] }), { code: 'VALIDATION_ERROR' });
+		await assert.rejects(() => service.updateAnswerKey({
+			examId: 3,
+			stage: 'POST_TEST',
+			actor: { id: 9, role: 'facility_admin', facility_id: 5 },
+			answers: [{ questionId: 31, correctOptionId: 42 }, { questionId: 32, correctOptionId: 44 }],
+		}), { code: 'FORBIDDEN' });
 		const result = await service.updateAnswerKey({ examId: 3, stage: 'POST_TEST', actor: { id: 1, role: 'admin' }, answers: [{ questionId: 31, correctOptionId: 42 }, { questionId: 32, correctOptionId: 44 }] });
 		assert.equal(persisted.rows[0].question_set_id, 20);
 		assert.equal(persisted.rows[0].correct_option_id, 42);

@@ -1477,20 +1477,81 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/ExamSummary'
+    MentorExamSummaryResponse:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, example: true }
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/MentorExamSummary'
     ExamSummary:
       type: object
+      required: [id, title, cycleId, cycle, thematicAreaId, thematicArea, questionSets]
       properties:
         id: { type: integer, example: 12 }
-        title: { type: string, example: Family Planning Post-Test }
+        title: { type: string, example: Family Planning Examination }
         description: { type: string, nullable: true }
-        stage: { type: string, enum: [PRE_TEST, POST_TEST], example: POST_TEST }
         cycleId: { type: integer, example: 1 }
         thematicAreaId: { type: integer, example: 7 }
-        version: { type: integer, example: 1 }
-        totalQuestions: { type: integer, example: 20 }
-        totalMarks: { type: number, example: 20 }
-        isPublished: { type: boolean, example: true }
-        isAuthorized: { type: boolean, example: true }
+        cycle:
+          type: object
+          nullable: true
+          properties:
+            id: { type: integer, example: 1 }
+            name: { type: string, example: Cycle 1 }
+            status: { type: string, example: active }
+        thematicArea:
+          type: object
+          nullable: true
+          properties:
+            id: { type: integer, example: 7 }
+            code: { type: string, example: FP }
+            name: { type: string, example: Family Planning }
+        questionSets:
+          type: array
+          items:
+            type: object
+            required: [id, stage, version, totalQuestions, totalMarks, isPublished, isAuthorized]
+            properties:
+              id: { type: integer, example: 4 }
+              stage: { type: string, enum: [PRE_TEST, POST_TEST], example: POST_TEST }
+              version: { type: integer, example: 1 }
+              totalQuestions: { type: integer, example: 20 }
+              totalMarks: { type: number, example: 20 }
+              isPublished: { type: boolean, example: true }
+              isAuthorized: { type: boolean, example: true }
+    MentorExamSummary:
+      type: object
+      required: [id, title, cycleId, cycle, thematicAreaId, thematicArea, postTest]
+      properties:
+        id: { type: integer, example: 12 }
+        title: { type: string, example: Family Planning Examination }
+        cycleId: { type: integer, example: 1 }
+        cycle:
+          type: object
+          nullable: true
+          properties:
+            id: { type: integer, example: 1 }
+            name: { type: string, example: Cycle 1 }
+            status: { type: string, example: active }
+        thematicAreaId: { type: integer, example: 7 }
+        thematicArea:
+          type: object
+          nullable: true
+          properties:
+            id: { type: integer, example: 7 }
+            code: { type: string, example: FP }
+            name: { type: string, example: Family Planning }
+        postTest:
+          type: object
+          required: [stage, exists, isPublished, isAuthorized]
+          properties:
+            stage: { type: string, enum: [POST_TEST] }
+            exists: { type: boolean, example: true }
+            isPublished: { type: boolean, example: true }
+            isAuthorized: { type: boolean, example: true }
     ExamDetailResponse:
       type: object
       required: [success, data]
@@ -5442,7 +5503,7 @@ paths:
     get:
       tags: [Exams]
       summary: List examinations
-      description: Admins can list all examinations. Facility Admins can list examinations belonging to cycles assigned to their facility.
+      description: System Admins can list all examinations using the full management summary. Mentors can list only examinations matching their active cycle and thematic-area assignments; their response contains only basic metadata and POST_TEST publication/authorization status, never questions, options, or answers. Facility Admins are not authorized.
       operationId: listExams
       security:
         - bearerAuth: []
@@ -5452,7 +5513,9 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/ExamSummaryResponse'
+                oneOf:
+                  - $ref: '#/components/schemas/ExamSummaryResponse'
+                  - $ref: '#/components/schemas/MentorExamSummaryResponse'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -5461,7 +5524,7 @@ paths:
     get:
       tags: [Exams]
       summary: Retrieve an examination by ID
-      description: Returns examination metadata, ordered questions, and ordered options for Admins and in-scope Facility Admins. Mentors cannot retrieve question content. Correct-answer fields are never returned.
+      description: Returns examination metadata, ordered questions, and ordered options for System Admins only. Mentors and Facility Admins cannot retrieve question content. Correct-answer fields are never returned.
       operationId: getExam
       security:
         - bearerAuth: []
@@ -7550,7 +7613,7 @@ paths:
   /api/v1/learning/my/resources:
     get:
       summary: List my active resource assignments
-      description: Returns only individually assigned resources whose assignments remain active and whose modules remain published and authorized. Mentors access all resource categories (including Answer Keys) automatically via active thematic-area assignments. Mentees do not need a separate permission and remain restricted to assigned materials.
+      description: Returns only individually assigned resources whose assignments remain active and whose modules remain published and authorized. Mentors can access eligible learning resources through active thematic-area assignments but cannot access examination content or Answer Keys. Mentees remain restricted to assigned materials.
       tags:
         - Mentee Resource Access
       security:
