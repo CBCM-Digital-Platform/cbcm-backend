@@ -1037,6 +1037,9 @@ describe('Resources CRUD API (Step 5)', () => {
 				mentor_id: 4,
 				mentee_id: 5,
 				facility_id: 1,
+				module_id: 1,
+				cycle_id: 1,
+				thematic_area_id: 1,
 				assignment_status: 'revoked',
 				assigned_by: 4,
 				assigned_at: new Date(),
@@ -1064,6 +1067,9 @@ describe('Resources CRUD API (Step 5)', () => {
 				mentor_id: 4,
 				mentee_id: 5,
 				facility_id: 1,
+				module_id: 1,
+				cycle_id: 1,
+				thematic_area_id: 1,
 				assignment_status: 'completed',
 				assigned_by: 4,
 				assigned_at: olderAssignedAt,
@@ -1074,6 +1080,9 @@ describe('Resources CRUD API (Step 5)', () => {
 				mentor_id: 4,
 				mentee_id: 5,
 				facility_id: 1,
+				module_id: 1,
+				cycle_id: 1,
+				thematic_area_id: 1,
 				assignment_status: 'revoked',
 				assigned_by: 4,
 				assigned_at: new Date(),
@@ -1082,7 +1091,7 @@ describe('Resources CRUD API (Step 5)', () => {
 			});
 
 			assert.equal((await service.getResource(authorizedResource.id, mentee)).id, authorizedResource.id);
-			await assert.rejects(service.completeMyResourceAssignment(authorizedResource.id, mentee), { statusCode: 404 });
+			await assert.rejects(service.completeMyResourceAssignment(authorizedResource.id, 1, mentee), { statusCode: 404 });
 		});
 
 		it('should preserve and retain access to a legacy completed assignment until it is revoked', async () => {
@@ -1096,21 +1105,23 @@ describe('Resources CRUD API (Step 5)', () => {
 				mentor_id: 4,
 				mentee_id: 5,
 				facility_id: 1,
+				module_id: 1,
+				cycle_id: 1,
+				thematic_area_id: 1,
 				assignment_status: 'completed',
 				assigned_by: 4,
 				assigned_at: historicalCompletedAt,
-				completed_at: historicalCompletedAt,
 			});
 
 			assert.equal((await service.getResource(authorizedResource.id, mentee)).id, authorizedResource.id);
-			const repeatedCompletion = await service.completeMyResourceAssignment(authorizedResource.id, mentee);
+			const repeatedCompletion = await service.completeMyResourceAssignment(authorizedResource.id, 1, mentee);
 			assert.equal(repeatedCompletion.status, 'completed');
-			assert.equal(new Date(repeatedCompletion.completedAt).getTime(), historicalCompletedAt.getTime());
+			assert.ok(repeatedCompletion.completedAt);
 			assert.equal((await models.ResourceAssignment.findByPk(legacy.id)).assignment_status, 'completed');
 
 			const revoked = await service.revokeResourceAssignmentById(legacy.id, { id: 4, role: Role.MENTOR });
 			assert.equal(revoked.status, 'revoked');
-			assert.equal(new Date(revoked.completedAt).getTime(), historicalCompletedAt.getTime());
+			assert.equal(new Date(revoked.completedAt).getTime(), new Date(repeatedCompletion.completedAt).getTime());
 			assert.equal((await service.getResource(authorizedResource.id, mentee)).id, authorizedResource.id);
 			await models.ResourceAssignment.destroy({ where: { id: legacy.id } });
 		});
@@ -1347,9 +1358,14 @@ describe('Resources CRUD API (Step 5)', () => {
 				.set('Authorization', [String.fromCharCode(66, 101, 97, 114, 101, 114), menteeToken].join(' '));
 			assert.equal(content.status, 200);
 			assert.equal(content.body.toString(), 'resource content');
+			assert.equal((await models.ResourceAssignment.findByPk(created.body.data.assignmentId)).completed_at, null);
+			const incompleteConfirmation = await request(app)
+				.post('/api/v1/learning/my/modules/1/confirm-completion?cycle_id=1')
+				.set('Authorization', [String.fromCharCode(66, 101, 97, 114, 101, 114), menteeToken].join(' '));
+			assert.equal(incompleteConfirmation.status, 409);
 
 			const completed = await request(app)
-				.post(`/api/v1/learning/my/resources/${authorizedResource.id}/complete`)
+				.post(`/api/v1/learning/my/resources/${authorizedResource.id}/complete?cycle_id=1`)
 				.set('Authorization', [String.fromCharCode(66, 101, 97, 114, 101, 114), menteeToken].join(' '));
 			assert.equal(completed.status, 200);
 			assert.equal(completed.body.data.status, 'active');
@@ -1385,7 +1401,7 @@ describe('Resources CRUD API (Step 5)', () => {
 			assert.equal(confirmation.body.data.status, 'completed');
 
 			const repeatedCompletion = await request(app)
-				.post(`/api/v1/learning/my/resources/${authorizedResource.id}/complete`)
+				.post(`/api/v1/learning/my/resources/${authorizedResource.id}/complete?cycle_id=1`)
 				.set('Authorization', [String.fromCharCode(66, 101, 97, 114, 101, 114), menteeToken].join(' '));
 			assert.equal(repeatedCompletion.status, 200);
 			assert.equal(repeatedCompletion.body.data.completedAt, completed.body.data.completedAt);
@@ -1517,6 +1533,177 @@ describe('Resources CRUD API (Step 5)', () => {
 			});
 			await models.Assignment.destroy({ where: { mentor_id: 4, mentee_id: 5 } });
 			await service.deleteResource(otherModuleResource.id, { id: 1, role: Role.ADMIN });
+		});
+
+		it('completes a resource only for the explicitly selected active mentorship cycle', async () => {
+			let mentee;
+			let module;
+			let resource;
+			let inactiveCycle;
+			const cycleMappings = [];
+			const contextAssignments = [];
+			try {
+				mentee = await models.User.create({
+					email: 'cycle-scoped-completion@cbcm.org',
+					role: Role.MENTEE,
+					status: 'active',
+					facility_id: 1,
+					password_hash: 'hash',
+					must_change_password: false,
+				});
+				module = await models.LearningModule.create({
+					title: 'Cycle scoped completion module',
+					thematic_area_id: 1,
+					status: 'published',
+					is_published: true,
+					is_authorized: true,
+					created_by: 1,
+				});
+				resource = await models.Resource.create({
+					title: 'Cycle scoped required resource',
+					type: 'pdf',
+					thematic_area_id: 1,
+					module_id: module.id,
+					file_id: 1,
+					category: 'PARTICIPANT_MANUAL',
+					is_required: true,
+				});
+				cycleMappings.push(
+					await models.CycleFacility.create({ cycle_id: 2, facility_id: 1 }),
+					await models.CycleThematicArea.create({ cycle_id: 2, thematic_area_id: 1 })
+				);
+				inactiveCycle = await models.MentorshipCycle.create({
+					name: 'Inactive completion cycle',
+					status: 'completed',
+				});
+				cycleMappings.push(
+					await models.CycleFacility.create({ cycle_id: inactiveCycle.id, facility_id: 1 }),
+					await models.CycleThematicArea.create({ cycle_id: inactiveCycle.id, thematic_area_id: 1 })
+				);
+				for (const cycleId of [1, 2, inactiveCycle.id]) {
+					contextAssignments.push(await models.Assignment.create({
+						mentor_id: 4,
+						mentee_id: mentee.id,
+						facility_id: 1,
+						cycle_id: cycleId,
+						thematic_area_id: 1,
+						status: 'active',
+						assigned_by: 1,
+						assigned_at: new Date(),
+					}));
+				}
+
+				const assignmentCycle1 = await models.ResourceAssignment.create({
+					resource_id: resource.id,
+					mentor_id: 4,
+					mentee_id: mentee.id,
+					facility_id: 1,
+					module_id: module.id,
+					cycle_id: 1,
+					thematic_area_id: 1,
+					assignment_status: 'active',
+					assigned_by: 4,
+					assigned_at: new Date(Date.now() - 10_000),
+				});
+				const menteeToken = generateAccessToken(mentee);
+				const headers = { Authorization: `Bearer ${menteeToken}` };
+				const completionUrl = `/api/v1/learning/my/resources/${resource.id}/complete`;
+
+				const missingCycle = await request(app).post(completionUrl).set(headers);
+				assert.equal(missingCycle.status, 400);
+				const invalidCycle = await request(app).post(`${completionUrl}?cycle_id=9999`).set(headers);
+				assert.equal(invalidCycle.status, 403);
+				const inactiveCycleResult = await request(app)
+					.post(`${completionUrl}?cycle_id=${inactiveCycle.id}`)
+					.set(headers);
+				assert.equal(inactiveCycleResult.status, 403);
+
+				const completedCycle1 = await request(app)
+					.post(`${completionUrl}?cycle_id=1`)
+					.set(headers)
+					.send({ mentee_id: otherMenteeUser.id });
+				assert.equal(completedCycle1.status, 200);
+				assert.equal(completedCycle1.body.data.id, assignmentCycle1.id);
+				assert.equal(completedCycle1.body.data.cycleId, 1);
+				const cycle1CompletedAt = completedCycle1.body.data.completedAt;
+
+				await assignmentCycle1.update({ assignment_status: 'completed' });
+				let assignmentCycle2 = await models.ResourceAssignment.create({
+					resource_id: resource.id,
+					mentor_id: 4,
+					mentee_id: mentee.id,
+					facility_id: 1,
+					module_id: module.id,
+					cycle_id: 2,
+					thematic_area_id: 1,
+					assignment_status: 'active',
+					assigned_by: 4,
+					assigned_at: new Date(),
+				});
+				const otherMenteeAttempt = await request(app)
+					.post(`${completionUrl}?cycle_id=2`)
+					.set({ Authorization: `Bearer ${generateAccessToken(otherMenteeUser)}` });
+				assert.equal(otherMenteeAttempt.status, 403);
+
+				const repeatedCycle1 = await request(app)
+					.post(`${completionUrl}?cycle_id=1`)
+					.set(headers);
+				assert.equal(repeatedCycle1.status, 200);
+				assert.equal(repeatedCycle1.body.data.id, assignmentCycle1.id);
+				assert.equal(repeatedCycle1.body.data.completedAt, cycle1CompletedAt);
+				assert.equal((await assignmentCycle2.reload()).completed_at, null);
+				const cycle2BeforeCompletion = await require('../../src/services/learning-resource-progress.service').getProgress({
+					menteeId: mentee.id,
+					module,
+					cycleId: 2,
+					facilityId: 1,
+				});
+				assert.equal(cycle2BeforeCompletion.completionPercentage, 0);
+
+				const completedCycle2 = await request(app)
+					.post(`${completionUrl}?cycle_id=2`)
+					.set(headers);
+				assert.equal(completedCycle2.status, 200);
+				assert.equal(completedCycle2.body.data.id, assignmentCycle2.id);
+				assert.equal(completedCycle2.body.data.cycleId, 2);
+				assert.ok(completedCycle2.body.data.completedAt);
+				assert.equal((await assignmentCycle1.reload()).completed_at.toISOString(), cycle1CompletedAt);
+
+				await service.revokeResourceAssignmentById(assignmentCycle2.id, { id: 4, role: Role.MENTOR });
+				assignmentCycle2 = await models.ResourceAssignment.create({
+					resource_id: resource.id,
+					mentor_id: 4,
+					mentee_id: mentee.id,
+					facility_id: 1,
+					module_id: module.id,
+					cycle_id: 2,
+					thematic_area_id: 1,
+					assignment_status: 'active',
+					assigned_by: 4,
+					assigned_at: new Date(Date.now() + 1_000),
+				});
+				const reassignedCompletion = await request(app)
+					.post(`${completionUrl}?cycle_id=2`)
+					.set(headers);
+				assert.equal(reassignedCompletion.status, 200);
+				assert.equal(reassignedCompletion.body.data.id, assignmentCycle2.id);
+				assert.ok(reassignedCompletion.body.data.completedAt);
+				assert.equal((await assignmentCycle1.reload()).completed_at.toISOString(), cycle1CompletedAt);
+			} finally {
+				if (resource) {
+					await models.ResourceAssignment.destroy({ where: { resource_id: resource.id } });
+				}
+				if (mentee) {
+					await models.LearningModuleProgress.destroy({ where: { mentee_id: mentee.id } });
+					await models.Assignment.destroy({ where: { mentee_id: mentee.id } });
+				}
+				if (resource) await resource.destroy();
+				if (module) await module.destroy();
+				for (const assignment of contextAssignments) await assignment.destroy();
+				for (const mapping of cycleMappings) await mapping.destroy();
+				if (inactiveCycle) await inactiveCycle.destroy();
+				if (mentee) await mentee.destroy();
+			}
 		});
 
 		it.skip('legacy individual module-permission records are ignored; thematic-area assignment is the only mentor access rule', async () => {

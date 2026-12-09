@@ -132,11 +132,12 @@ async function isMenteeAssignmentAuthorized(assignment, resource, menteeId = ass
 	return false;
 }
 
-async function findResourceAssignment(resourceId, menteeId) {
+async function findResourceAssignment(resourceId, menteeId, scope = {}) {
 	return models.ResourceAssignment.findOne({
 		where: {
 			resource_id: resourceId,
 			mentee_id: menteeId,
+			...scope,
 		},
 		order: [['assigned_at', 'DESC'], ['id', 'DESC']],
 	});
@@ -750,26 +751,56 @@ async function listMyResourceAssignments(actor) {
 	return visible;
 }
 
-async function completeMyResourceAssignment(resourceId, actor) {
+async function completeMyResourceAssignment(resourceId, cycleId, actor) {
 	if (normalizeRole(actor?.role) !== Role.MENTEE) {
 		throw new AppError('Mentee role required.', 403, 'FORBIDDEN');
 	}
 	const resource = await repository.findById(resourceId);
 	if (!resource) throw new AppError('Resource not found.', 404, 'NOT_FOUND');
-	let assignment = await findResourceAssignment(resourceId, actor.id);
-	if ((!assignment || !['active', 'completed'].includes(assignment.assignment_status) || assignment.revoked_at)
-		&& resource.module_id) {
-		const grants = await require('../repositories/learning.repository').listActiveModuleAssignments({
+	if (!resource.module_id) {
+		throw new AppError('Resource is not assigned to a learning module.', 409, 'INVALID_ASSIGNMENT_CONTEXT');
+	}
+	const module = await repository.getModuleById(resource.module_id);
+	if (!module || Number(module.thematic_area_id) !== Number(resource.thematic_area_id)) {
+		throw new AppError('Resource does not match its learning module scope.', 409, 'INVALID_ASSIGNMENT_CONTEXT');
+	}
+	const context = await learningResourceProgress.resolveContext({
+		menteeId: actor.id,
+		module,
+		cycleId,
+		facilityId: actor.facility_id,
+	});
+	await learningResourceProgress.assertActiveCycle(context.cycle_id);
+
+	const assignmentScope = {
+		module_id: module.id,
+		cycle_id: context.cycle_id,
+		facility_id: context.facility_id,
+		thematic_area_id: context.thematic_area_id,
+	};
+	let assignment = await findResourceAssignment(resourceId, actor.id, assignmentScope);
+	if (!assignment) {
+		const assignmentInCycle = await findResourceAssignment(resourceId, actor.id, {
+			cycle_id: context.cycle_id,
+		});
+		if (assignmentInCycle) {
+			throw new AppError(
+				'Resource assignment does not match the selected mentorship context.',
+				409,
+				'INVALID_ASSIGNMENT_CONTEXT'
+			);
+		}
+
+		const learningRepository = require('../repositories/learning.repository');
+		const grants = (await learningRepository.listActiveModuleAssignments({
 			menteeId: actor.id,
 			moduleId: resource.module_id,
-		});
+		})).filter((grant) => Number(grant.cycle_id) === Number(context.cycle_id));
+		if (grants.length > 1) {
+			throw new AppError('Multiple module assignments match the selected cycle.', 400, 'AMBIGUOUS_CYCLE_CONTEXT');
+		}
 		const grant = grants[0];
 		if (grant && !isHiddenFromMentees(resource)) {
-			const context = await learningResourceProgress.resolveContext({
-				menteeId: actor.id,
-				module: await repository.getModuleById(resource.module_id),
-				cycleId: grant.cycle_id,
-			});
 			assignment = await sequelize.transaction((transaction) => models.ResourceAssignment.create({
 				resource_id: resource.id,
 				mentor_id: grant.assigned_by,
@@ -799,11 +830,11 @@ async function completeMyResourceAssignment(resourceId, actor) {
 			|| current.revoked_at) {
 			throw new AppError('Active resource assignment not found.', 404, 'NOT_FOUND');
 		}
-		if (current.assignment_status === 'active' && !current.completed_at) {
+		if (!current.completed_at) {
 			const [updated] = await models.ResourceAssignment.update({
 				completed_at: new Date(),
 			}, {
-				where: { id: current.id, assignment_status: 'active', completed_at: null },
+				where: { id: current.id, assignment_status: current.assignment_status, completed_at: null },
 				transaction,
 			});
 			if (!updated) throw new AppError('The resource assignment is no longer active.', 409, 'CONFLICT');
@@ -816,12 +847,22 @@ async function completeMyResourceAssignment(resourceId, actor) {
 			current.thematic_area_id,
 		].every((value) => Number.isSafeInteger(Number(value)) && Number(value) > 0);
 		if (hasScopeSnapshot) {
+			if (Number(current.cycle_id) !== Number(context.cycle_id)
+				|| Number(current.facility_id) !== Number(context.facility_id)
+				|| Number(current.module_id) !== Number(module.id)
+				|| Number(current.thematic_area_id) !== Number(context.thematic_area_id)) {
+				throw new AppError(
+					'Resource assignment does not match the selected mentorship context.',
+					409,
+					'INVALID_ASSIGNMENT_CONTEXT'
+				);
+			}
 			await learningResourceProgress.refreshAfterResourceCompletion({
 				menteeId: actor.id,
 				assignment: current,
 				transaction,
 			});
-		} else if (current.assignment_status !== 'completed') {
+		} else {
 			throw new AppError(
 				'Resource assignment is missing a valid mentorship scope snapshot.',
 				409,

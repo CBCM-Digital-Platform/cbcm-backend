@@ -6,6 +6,7 @@ const models = require('../../src/models');
 const repository = require('../../src/repositories/exams.repository');
 const progressService = require('../../src/services/learning-resource-progress.service');
 const service = require('../../src/services/exam-post-test-access.service');
+const { toPostTestAccessStatus } = require('../../src/dtos/response/exam-post-test-access.response.dto');
 
 const mentor = { id: 6, role: 'mentor' };
 const exam = { id: 12, cycle_id: 3, thematic_area_id: 2 };
@@ -15,7 +16,14 @@ function setup({
 	preTest = { id: 30 },
 	postTestSet = { is_published: true, is_authorized: true },
 	grant = null,
-	moduleProgress = { totalRequiredResources: 1, completedRequiredResources: 1, incompleteRequiredResources: 0, completionPercentage: 100, status: 'completed' },
+	moduleProgress = {
+		totalRequiredResources: 1,
+		completedRequiredResources: 1,
+		incompleteRequiredResources: 0,
+		completionPercentage: 100,
+		status: 'completed',
+		resources: [{ id: 201, title: 'Required learning resource', completed: true }],
+	},
 	confirmation = { status: 'completed' },
 	menteeAssignment = { id: 90 },
 	mentorAssignment = { id: 80 },
@@ -85,6 +93,15 @@ test('mentor can inspect only scoped module completion and POST_TEST readiness',
 		assert.equal(result.eligibleToGrant, true);
 		assert.equal(result.requiredModules.complete, true);
 		assert.equal(result.requiredModules.modules[0].confirmed, true);
+		assert.equal(result.requiredModules.modules[0].completionPercentage, 100);
+		assert.equal(result.requiredModules.modules[0].requiredResourceCount, 1);
+		assert.equal(result.requiredModules.modules[0].completedRequiredResources, 1);
+		assert.equal(result.requiredModules.modules[0].readyForPostTest, true);
+		assert.deepEqual(result.requiredModules.modules[0].resources, [{
+			resourceId: 201,
+			title: 'Required learning resource',
+			completed: true,
+		}]);
 		assert.equal(result.postTestPublished, true);
 		assert.deepEqual(state.captured.mentorScope, {
 			mentorId: 6,
@@ -95,6 +112,15 @@ test('mentor can inspect only scoped module completion and POST_TEST readiness',
 		});
 		assert.equal(Object.hasOwn(result, 'questions'), false);
 		assert.equal(Object.hasOwn(result, 'answerKey'), false);
+
+		const response = toPostTestAccessStatus(result);
+		assert.deepEqual(response.requiredModules.modules[0].resources, [{
+			resourceId: 201,
+			title: 'Required learning resource',
+			completed: true,
+		}]);
+		assert.equal(Object.hasOwn(response, 'questions'), false);
+		assert.equal(Object.hasOwn(response, 'answerKey'), false);
 	} finally { state.restore(); }
 });
 
@@ -127,6 +153,17 @@ test('only the assigned mentor can grant after PRE_TEST, confirmed module comple
 test('does not grant before PRE_TEST, module confirmation, or POST_TEST authorization', async () => {
 	for (const options of [
 		{ preTest: null },
+		{
+			moduleProgress: {
+				totalRequiredResources: 2,
+				completedRequiredResources: 1,
+				incompleteRequiredResources: 1,
+				completionPercentage: 50,
+				status: 'in_progress',
+				resources: [{ id: 201, title: 'Required learning resource', completed: false }],
+			},
+			confirmation: null,
+		},
 		{ moduleProgress: { totalRequiredResources: 1, completedRequiredResources: 1, incompleteRequiredResources: 0, completionPercentage: 100, status: 'completed' }, confirmation: null },
 		{ postTestSet: { is_published: true, is_authorized: false } },
 	]) {
