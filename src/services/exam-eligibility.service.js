@@ -62,8 +62,11 @@ async function getRequiredModuleCompletion({ actor, exam, transaction }) {
 				required: false,
 				confirmed: false,
 				completed: true,
+				readyForPostTest: true,
+				completionPercentage: Number(progress.completionPercentage || 0),
 				requiredResourceCount: 0,
 				completedRequiredResources: 0,
+				resources: [],
 			});
 			continue;
 		}
@@ -87,8 +90,15 @@ async function getRequiredModuleCompletion({ actor, exam, transaction }) {
 			required: true,
 			confirmed: Boolean(confirmation),
 			completed,
+			readyForPostTest: completed,
+			completionPercentage: Number(progress.completionPercentage || 0),
 			requiredResourceCount,
 			completedRequiredResources: Number(progress.completedRequiredResources || 0),
+			resources: (progress.resources || []).map((resource) => ({
+				resourceId: Number(resource.id),
+				title: resource.title,
+				completed: Boolean(resource.completed),
+			})),
 		});
 	}
 

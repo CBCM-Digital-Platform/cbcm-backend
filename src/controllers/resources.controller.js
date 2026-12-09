@@ -1,6 +1,7 @@
 const service = require('../services/resources.service');
 const { successResponse } = require('../utils/response.util');
 const controllerError = require('../utils/controller-error.util');
+const resourceValidator = require('../validators/resources.validator');
 
 async function create(req, res) {
 	try {
@@ -172,7 +173,12 @@ async function downloadMyResource(req, res, next) {
 
 async function completeMyResource(req, res) {
 	try {
-		const data = await service.completeMyResourceAssignment(Number(req.params.resourceId), req.user);
+		const cycleId = resourceValidator.parseId(req.query.cycle_id ?? req.query.cycleId, 'cycle_id');
+		const data = await service.completeMyResourceAssignment(
+			Number(req.params.resourceId),
+			cycleId,
+			req.user
+		);
 		return successResponse(res, 200, data);
 	} catch (error) {
 		return controllerError(res, error, 'Unable to confirm resource completion.');

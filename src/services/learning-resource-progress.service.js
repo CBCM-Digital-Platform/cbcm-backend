@@ -143,6 +143,16 @@ async function resolveContext({ menteeId, module, cycleId, facilityId, transacti
 	return selected[0];
 }
 
+async function assertActiveCycle(cycleId, transaction) {
+	const cycle = await models.MentorshipCycle.findByPk(cycleId, {
+		attributes: ['id', 'status'],
+		transaction,
+	});
+	if (!cycle || String(cycle.status).toLowerCase() !== 'active') {
+		throw new AppError('The selected mentorship cycle is not active.', 403, 'INVALID_CYCLE_CONTEXT');
+	}
+}
+
 async function calculateProgress({ menteeId, module, context, transaction }) {
 	const requiredResources = await models.Resource.findAll({
 		where: {
@@ -281,6 +291,7 @@ async function refreshAfterResourceCompletion({ menteeId, assignment, transactio
 		cycle_id: Number(assignment.cycle_id),
 		thematic_area_id: Number(assignment.thematic_area_id),
 	};
+	await assertActiveCycle(context.cycle_id, transaction);
 	const validContexts = await getValidContexts({ menteeId, module });
 	if (!validContexts.some((entry) => contextKey(entry) === contextKey(context))) {
 		throw new AppError('Resource assignment mentorship context is no longer valid.', 403, 'FORBIDDEN');
@@ -303,4 +314,5 @@ module.exports = {
 	calculateResourceProgress,
 	isEligibleRequiredResource,
 	resolveContext,
+	assertActiveCycle,
 };

@@ -181,7 +181,7 @@ test('module grants expose eligible resources, preserve required completion prog
 		assert.ok(listedResources.items.some((resource) => Number(resource.id) === Number(learnerResource.id)));
 		const beforeCompletion = await require('../../src/services/learning-resource-progress.service').getProgress({ menteeId: mentee.id, module, cycleId: cycle.id });
 		assert.equal(beforeCompletion.incompleteRequiredResources, 1);
-		await resourcesService.completeMyResourceAssignment(learnerResource.id, menteeActor);
+		await resourcesService.completeMyResourceAssignment(learnerResource.id, cycle.id, menteeActor);
 		const completed = await require('../../src/services/learning-resource-progress.service').getProgress({ menteeId: mentee.id, module, cycleId: cycle.id });
 		assert.equal(completed.incompleteRequiredResources, 0);
 		await service.revokeModuleAssignment({ moduleId: module.id, menteeId: mentee.id, actor: mentorActor });
