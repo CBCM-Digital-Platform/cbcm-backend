@@ -3,6 +3,10 @@ const LearningMaterialCategory = require('../enums/learning-material-category.en
 
 const ALLOWED_TYPES = Object.freeze(['pdf', 'audio', 'video', 'presentation']);
 const ALLOWED_CATEGORIES = Object.freeze(Object.values(LearningMaterialCategory));
+const THEMATIC_AREA_CATEGORIES = Object.freeze([
+	LearningMaterialCategory.PARTICIPANT_MANUAL,
+	LearningMaterialCategory.FACILITATOR_GUIDE,
+]);
 const invalid = (message) => new AppError(message, 400, 'VALIDATION_ERROR');
 const parseId = (value, field = 'id') => {
 	const id = Number(value);
@@ -28,7 +32,12 @@ const parseRequired = (value) => {
 };
 
 function validateMaterialClassification({ category, isRequired, moduleId }) {
-	if (moduleId == null) throw invalid('module_id is required for learning resources.');
+	if (THEMATIC_AREA_CATEGORIES.includes(category) && moduleId != null) {
+		throw invalid(`${category} must be associated directly with a thematic area, not a learning module.`);
+	}
+	if (!THEMATIC_AREA_CATEGORIES.includes(category) && moduleId == null) {
+		throw invalid('module_id is required for module-specific learning resources.');
+	}
 	if (category === LearningMaterialCategory.FACILITATOR_GUIDE && isRequired) throw invalid('FACILITATOR_GUIDE cannot be required for mentees.');
 }
 
@@ -45,7 +54,7 @@ function validateCreate(body = {}) {
 	const category = parseCategory(body.category);
 	if (!category) throw invalid('category is required.');
 	const rawModuleId = body.module_id !== undefined ? body.module_id : body.moduleId;
-	const module_id = parseId(rawModuleId, 'module_id');
+	const module_id = rawModuleId == null || rawModuleId === '' ? null : parseId(rawModuleId, 'module_id');
 	const rawFileId = body.file_id !== undefined ? body.file_id : body.fileId;
 	if (rawFileId == null || rawFileId === '') throw invalid('file_id is required.');
 	const file_id = parseId(rawFileId, 'file_id');

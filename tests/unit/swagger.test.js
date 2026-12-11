@@ -20,6 +20,34 @@ describe('Swagger / OpenAPI Configuration Validation', () => {
 		assert.ok(doc.components.schemas, 'Specification should define component schemas');
 	});
 
+	it('documents thematic-area materials without a module_id requirement', () => {
+		const doc = yaml.load(fs.readFileSync(specPath, 'utf8'));
+		const request = doc.components.schemas.CreateResourceRequest;
+		const materialRules = request.allOf.flatMap((rule) => rule.oneOf || []);
+		const moduleScopedCategories = materialRules.find((entry) => entry.title === 'Module-specific material');
+		const thematicAreaCategories = materialRules.find((entry) => entry.title === 'Thematic-area material');
+
+		assert.ok(!request.required.includes('module_id'));
+		assert.deepEqual(thematicAreaCategories.properties.category.enum, ['PARTICIPANT_MANUAL', 'FACILITATOR_GUIDE']);
+		assert.ok(thematicAreaCategories.not.required.includes('module_id'));
+		assert.ok(moduleScopedCategories.required.includes('module_id'));
+		assert.match(doc.paths['/api/v1/resources'].get.description, /thematic_area_id without a module_id/);
+	});
+
+	it('shows only supported categories in Resource schemas and filters', () => {
+		const doc = yaml.load(fs.readFileSync(specPath, 'utf8'));
+		const supportedCategories = ['PARTICIPANT_MANUAL', 'POWERPOINT_PRESENTATION', 'FACILITATOR_GUIDE'];
+		const resourceQuery = doc.paths['/api/v1/resources'].get;
+		const categoryFilter = resourceQuery.parameters.find((parameter) => parameter.name === 'category');
+
+		assert.deepEqual(doc.components.schemas.Resource.properties.category.enum, supportedCategories);
+		assert.deepEqual(doc.components.schemas.CreateResourceRequest.properties.category.enum, supportedCategories);
+		assert.deepEqual(doc.components.schemas.UpdateResourceRequest.properties.category.enum, supportedCategories);
+		assert.deepEqual(categoryFilter.schema.enum, supportedCategories);
+		assert.equal(doc.components.schemas.CreateResourceRequest.properties.examination_stage, undefined);
+		assert.equal(resourceQuery.parameters.some((parameter) => parameter.name === 'examination_stage'), false);
+	});
+
 	it('documents stage-specific publication and authorization query parameters', () => {
 		const doc = yaml.load(fs.readFileSync(specPath, 'utf8'));
 		const endpoints = [

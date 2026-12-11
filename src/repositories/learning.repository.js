@@ -403,7 +403,7 @@ const hasActiveResourceAssignmentForMenteeModule = async (menteeId, moduleId, cy
 				module_id: moduleId,
 				[Op.or]: [
 					{ category: null },
-					{ category: { [Op.ne]: 'FACILITATOR_GUIDE' } },
+					{ category: { [Op.notIn]: ['PARTICIPANT_MANUAL', 'FACILITATOR_GUIDE'] } },
 				],
 			},
 		}],

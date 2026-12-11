@@ -129,6 +129,16 @@ async function getThematicAreaById(thematicAreaId) {
 	});
 }
 
+async function findThematicAreaMaterial({ thematicAreaId, category, excludeId, transaction } = {}) {
+	const where = {
+		thematic_area_id: thematicAreaId,
+		module_id: null,
+		category,
+	};
+	if (excludeId != null) where.id = { [Op.ne]: excludeId };
+	return models.Resource.findOne({ where, transaction });
+}
+
 async function listActiveMentorThematicAreaIds(mentorId) {
 	if (!mentorId || !models.Assignment || !models.User) return [];
 	const mentor = await models.User.findByPk(mentorId, {
@@ -246,6 +256,7 @@ module.exports = {
 	getFileById,
 	getModuleById,
 	getThematicAreaById,
+	findThematicAreaMaterial,
 	listFacilityThematicAreaIds,
 	listActiveMentorThematicAreaIds,
 	hasActiveMentorThematicAreaAssignment,

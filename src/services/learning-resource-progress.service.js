@@ -4,6 +4,7 @@ const AppError = require('../errors/app-error');
 const LearningMaterialCategory = require('../enums/learning-material-category.enum');
 
 const NON_MENTEE_CATEGORIES = [
+	LearningMaterialCategory.PARTICIPANT_MANUAL,
 	LearningMaterialCategory.FACILITATOR_GUIDE,
 	'EXAMINATION', // Excludes legacy rows until the new migration reclassifies them.
 ];
