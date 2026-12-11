@@ -2365,18 +2365,8 @@ components:
         category:
           type: string
           nullable: true
-          enum: [PARTICIPANT_MANUAL, POWERPOINT_PRESENTATION, FACILITATOR_GUIDE, EXAMINATION, ANSWER_KEY]
+          enum: [PARTICIPANT_MANUAL, POWERPOINT_PRESENTATION, FACILITATOR_GUIDE]
           example: PARTICIPANT_MANUAL
-        examinationStage:
-          type: string
-          nullable: true
-          enum: [PRETEST, POST_TEST]
-          example: PRETEST
-        examination_stage:
-          type: string
-          nullable: true
-          enum: [PRETEST, POST_TEST]
-          example: PRETEST
         isRequired:
           type: boolean
           example: true
@@ -2489,33 +2479,32 @@ components:
       type: object
       description: >
         Create a Resource after uploading its file with POST /api/v1/uploads.
-        Use snake_case request property names. EXAMINATION requires
-        examination_stage. For every other category, omit examination_stage
-        entirely; do not send null, an empty string, or a default stage.
-        FACILITATOR_GUIDE and ANSWER_KEY cannot be required for mentees.
+        Use snake_case request property names. Participant Manuals and
+        Facilitator Guides belong to a thematic area and omit module_id;
+        PowerPoint Presentations remain module-specific.
       required:
         - title
         - type
         - category
         - thematic_area_id
-        - module_id
         - file_id
-      oneOf:
-        - title: Examination Resource
-          description: EXAMINATION requires examination_stage.
-          properties:
-            category:
-              enum: [EXAMINATION]
-          required:
-            - examination_stage
-        - title: Non-examination Resource
-          description: All non-examination categories must omit examination_stage.
-          properties:
-            category:
-              enum: [PARTICIPANT_MANUAL, POWERPOINT_PRESENTATION, FACILITATOR_GUIDE, ANSWER_KEY]
-          not:
-            required:
-              - examination_stage
+      allOf:
+        - oneOf:
+            - title: Thematic-area material
+              description: Participant Manuals and Facilitator Guides are not linked to modules.
+              properties:
+                category:
+                  enum: [PARTICIPANT_MANUAL, FACILITATOR_GUIDE]
+              not:
+                required:
+                  - module_id
+            - title: Module-specific material
+              description: PowerPoint Presentations remain linked to a Learning Module.
+              properties:
+                category:
+                  enum: [POWERPOINT_PRESENTATION]
+              required:
+                - module_id
       properties:
         title:
           type: string
@@ -2527,39 +2516,28 @@ components:
           example: pdf
         category:
           type: string
-          enum: [PARTICIPANT_MANUAL, POWERPOINT_PRESENTATION, FACILITATOR_GUIDE, EXAMINATION, ANSWER_KEY]
+          enum: [PARTICIPANT_MANUAL, POWERPOINT_PRESENTATION, FACILITATOR_GUIDE]
           description: >
             Participant Manual - learning manual or reference material provided
             to participants. API value: PARTICIPANT_MANUAL. PowerPoint
             Presentation - presentation slides used during training. API value:
             POWERPOINT_PRESENTATION accepts any supported material type. Facilitator
             Guide - guidance material intended for facilitators, not mentees.
-            API value: FACILITATOR_GUIDE. Examination - an assessment document
-            classified as a pretest or post-test. API value: EXAMINATION.
-            Answer Key - document containing examination answers, intended for
-            authorized users. API value: ANSWER_KEY.
+            API value: FACILITATOR_GUIDE.
           example: PARTICIPANT_MANUAL
-        examination_stage:
-          type: string
-          enum: [PRETEST, POST_TEST]
-          description: >
-            Required only when category is EXAMINATION; omit this property
-            entirely for every other category. PRETEST means examination given
-            before the learning activity. POST_TEST means examination given
-            after the learning activity.
-          example: PRETEST
         is_required:
           type: boolean
           description: >
             Whether the Resource is required for mentees. If omitted, defaults
-            to true except for FACILITATOR_GUIDE and ANSWER_KEY, which default
-            to false and cannot be required.
+            to true except for FACILITATOR_GUIDE, which defaults to false and
+            cannot be required.
           example: true
         thematic_area_id:
           type: integer
           example: 1
         module_id:
           type: integer
+          description: Required for module-specific resources; omit for Participant Manuals and Facilitator Guides.
           example: 2
         file_id:
           type: integer
@@ -2580,16 +2558,7 @@ components:
         category:
           type: string
           nullable: true
-          enum: [PARTICIPANT_MANUAL, POWERPOINT_PRESENTATION, FACILITATOR_GUIDE, EXAMINATION, ANSWER_KEY]
-        examination_stage:
-          type: string
-          nullable: true
-          enum: [PRETEST, POST_TEST]
-          description: Required for EXAMINATION; clear or omit for other categories.
-        examinationStage:
-          type: string
-          nullable: true
-          enum: [PRETEST, POST_TEST]
+          enum: [PARTICIPANT_MANUAL, POWERPOINT_PRESENTATION, FACILITATOR_GUIDE]
         is_required:
           type: boolean
         isRequired:
@@ -7146,7 +7115,7 @@ paths:
   /api/v1/resources:
     get:
       summary: List learning resources
-      description: Retrieves resources with category and examination-stage filters. System Admin can view all resources; Facility Admin is scoped to thematic areas in their facility; Mentors require an active thematic-area assignment and a published, authorized module, but cannot access EXAMINATION or ANSWER_KEY resources. Mentees can view only individually assigned resources, excluding FACILITATOR_GUIDE and ANSWER_KEY.
+      description: Retrieves resources with category and examination-stage filters. Participant Manuals and Facilitator Guides are thematic-area resources and can be filtered by thematic_area_id without a module_id. Mentors need an active thematic-area assignment; module-specific resources additionally require a published, authorized module. Mentees can access Participant Manuals with an active thematic-area assignment, but cannot access Facilitator Guides or Answer Keys.
       tags:
         - Resources
       security:
@@ -7187,14 +7156,8 @@ paths:
           name: category
           schema:
             type: string
-            enum: [PARTICIPANT_MANUAL, POWERPOINT_PRESENTATION, FACILITATOR_GUIDE, EXAMINATION, ANSWER_KEY]
+            enum: [PARTICIPANT_MANUAL, POWERPOINT_PRESENTATION, FACILITATOR_GUIDE]
           description: Filter by material category
-        - in: query
-          name: examination_stage
-          schema:
-            type: string
-            enum: [PRETEST, POST_TEST]
-          description: Filter examination resources by stage; use with category=EXAMINATION
       responses:
         '200':
           description: Paginated resource list
@@ -7222,7 +7185,7 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
     post:
       summary: Create a learning resource
-      description: Creates a Resource referencing an existing Upload. Category, thematic_area_id, module_id, and file_id are required. Only System Admin can create resources. When category is EXAMINATION, examination_stage is required; for every other category, omit it.
+      description: Creates a Resource referencing an existing Upload. Only System Admin can create resources. Participant Manuals and Facilitator Guides belong to a thematic area and omit module_id; PowerPoint Presentations remain module-specific. Use PATCH to replace the current thematic-area manual or guide instead of creating duplicates.
       tags:
         - Resources
       security:
@@ -7242,7 +7205,6 @@ paths:
                   category: PARTICIPANT_MANUAL
                   is_required: true
                   thematic_area_id: 1
-                  module_id: 2
                   file_id: 15
               powerpointPresentation:
                 summary: PowerPoint Presentation
@@ -7262,40 +7224,7 @@ paths:
                   category: FACILITATOR_GUIDE
                   is_required: false
                   thematic_area_id: 1
-                  module_id: 2
                   file_id: 17
-              examinationPretest:
-                summary: Examination Pretest
-                value:
-                  title: Neonatal Resuscitation Pretest
-                  type: pdf
-                  category: EXAMINATION
-                  examination_stage: PRETEST
-                  is_required: true
-                  thematic_area_id: 1
-                  module_id: 2
-                  file_id: 18
-              examinationPostTest:
-                summary: Examination Post-test
-                value:
-                  title: Neonatal Resuscitation Post-test
-                  type: pdf
-                  category: EXAMINATION
-                  examination_stage: POST_TEST
-                  is_required: true
-                  thematic_area_id: 1
-                  module_id: 2
-                  file_id: 19
-              answerKey:
-                summary: Answer Key
-                value:
-                  title: Neonatal Resuscitation Answer Key
-                  type: pdf
-                  category: ANSWER_KEY
-                  is_required: false
-                  thematic_area_id: 1
-                  module_id: 2
-                  file_id: 20
       responses:
         '201':
           description: Resource created successfully
@@ -7331,7 +7260,7 @@ paths:
   /api/v1/resources/{id}:
     get:
       summary: Get learning resource details
-      description: Retrieves Resource metadata and associated file details. Facility Admin reads are facility-scoped; mentors require active thematic-area assignment and published/authorized modules and cannot access EXAMINATION or ANSWER_KEY resources; mentees require an active ResourceAssignment and cannot access FACILITATOR_GUIDE or ANSWER_KEY.
+      description: Retrieves Resource metadata and associated file details. Facility Admin reads are facility-scoped; mentors need an active thematic-area assignment for Participant Manuals and Facilitator Guides, and an authorized published module for PowerPoint Presentations. Mentees can access Participant Manuals only with an active thematic-area assignment and cannot access Facilitator Guides.
       tags:
         - Resources
       security:
@@ -7371,7 +7300,7 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
     patch:
       summary: Update a learning resource
-      description: Updates resource metadata, material category, examination stage, or required status. EXAMINATION requires examination_stage; other categories must omit or clear it.
+      description: Updates resource metadata, material category, or required status. Participant Manuals and Facilitator Guides remain thematic-area resources; PowerPoint Presentations remain module-specific.
       tags:
         - Resources
       security:
@@ -7613,7 +7542,7 @@ paths:
   /api/v1/learning/my/resources:
     get:
       summary: List my active resource assignments
-      description: Returns only individually assigned resources whose assignments remain active and whose modules remain published and authorized. Mentors can access eligible learning resources through active thematic-area assignments but cannot access examination content or Answer Keys. Mentees remain restricted to assigned materials.
+      description: Returns active individually assigned resources and Participant Manuals available through active thematic-area assignments. Facilitator Guides remain restricted to authorized non-mentee users.
       tags:
         - Mentee Resource Access
       security:

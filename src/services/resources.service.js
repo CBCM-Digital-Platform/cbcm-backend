@@ -12,6 +12,10 @@ const notificationService = require('./notifications.service');
 const { toResource } = require('../dtos/response/resource.response.dto');
 const LearningMaterialCategory = require('../enums/learning-material-category.enum');
 const MENTOR_RESTRICTED_CATEGORIES = ['EXAMINATION', 'ANSWER_KEY'];
+const THEMATIC_AREA_CATEGORIES = [
+	LearningMaterialCategory.PARTICIPANT_MANUAL,
+	LearningMaterialCategory.FACILITATOR_GUIDE,
+];
 const {
 	validateCreate,
 	validateUpdate,
@@ -35,6 +39,7 @@ const isHiddenFromMentees = (resource) => [
 const isRequiredLearnerResource = (resource = {}) => (
 	Boolean(resource.is_required)
 	&& Boolean(resource.module_id)
+	&& !THEMATIC_AREA_CATEGORIES.includes(resource.category)
 	&& !isHiddenFromMentees(resource)
 );
 
@@ -65,21 +70,27 @@ async function assertMentorThematicAreaAccess(resource, actor) {
 	if (MENTOR_RESTRICTED_CATEGORIES.includes(resource.category)) {
 		throw new AppError('Mentors cannot access examination content or Answer Keys through learning Resources.', 403, 'FORBIDDEN');
 	}
-	if (!resource.module_id) {
+	const thematicAreaMaterial = THEMATIC_AREA_CATEGORIES.includes(resource.category);
+	if (thematicAreaMaterial && resource.module_id != null) {
+		throw new AppError('This material is not associated directly with its thematic area.', 403, 'FORBIDDEN');
+	}
+	if (!thematicAreaMaterial && !resource.module_id) {
 		throw new AppError('This resource is not linked to an active learning module for mentor access.', 403, 'FORBIDDEN');
 	}
 	if (!Number.isInteger(Number(resource.thematic_area_id)) || Number(resource.thematic_area_id) <= 0) {
 		throw new AppError('This resource is not linked to an active thematic area for mentor access.', 403, 'FORBIDDEN');
 	}
-	const module = await repository.getModuleById(resource.module_id);
-	if (!module) {
-		throw new AppError('This resource belongs to a learning module that no longer exists.', 404, 'NOT_FOUND');
-	}
-	if (!isModulePublishedAndAuthorized(module)) {
-		throw new AppError('This resource belongs to an unpublished or unauthorized learning module.', 403, 'FORBIDDEN');
-	}
-	if (Number(module.thematic_area_id) !== Number(resource.thematic_area_id)) {
-		throw new AppError('This resource does not match its learning module thematic area.', 403, 'FORBIDDEN');
+	if (resource.module_id) {
+		const module = await repository.getModuleById(resource.module_id);
+		if (!module) {
+			throw new AppError('This resource belongs to a learning module that no longer exists.', 404, 'NOT_FOUND');
+		}
+		if (!isModulePublishedAndAuthorized(module)) {
+			throw new AppError('This resource belongs to an unpublished or unauthorized learning module.', 403, 'FORBIDDEN');
+		}
+		if (Number(module.thematic_area_id) !== Number(resource.thematic_area_id)) {
+			throw new AppError('This resource does not match its learning module thematic area.', 403, 'FORBIDDEN');
+		}
 	}
 	const mentor = await models.User.findByPk(actor.id, { attributes: ['id', 'role', 'status'] });
 	if (!mentor || normalizeRole(mentor.role) !== Role.MENTOR) {
@@ -99,16 +110,18 @@ async function assertMentorThematicAreaAccess(resource, actor) {
 }
 
 async function isMenteeAssignmentAuthorized(assignment, resource, menteeId = assignment?.mentee_id) {
-	if (!resource?.module_id || isHiddenFromMentees(resource)) return false;
-	const module = await repository.getModuleById(resource.module_id);
-	if (!isModulePublishedAndAuthorized(module)
-		|| Number(module.thematic_area_id) !== Number(resource.thematic_area_id)) return false;
+	if (!resource || isHiddenFromMentees(resource)) return false;
 	if (resource.category === LearningMaterialCategory.PARTICIPANT_MANUAL) {
+		if (resource.module_id != null) return false;
 		return repository.hasActiveMenteeThematicAreaAssignment({
 			menteeId,
 			thematicAreaId: resource.thematic_area_id,
 		});
 	}
+	if (!resource.module_id) return false;
+	const module = await repository.getModuleById(resource.module_id);
+	if (!isModulePublishedAndAuthorized(module)
+		|| Number(module.thematic_area_id) !== Number(resource.thematic_area_id)) return false;
 	if (assignment && ['active', 'completed'].includes(assignment.assignment_status)
 		&& !assignment.revoked_at) {
 		if (assignment.module_access_progress_id) {
@@ -229,30 +242,60 @@ async function createResource(body, actor) {
 		);
 	}
 
-	if (payload.module_id) await assertModuleAndScope({ moduleId: payload.module_id, thematicAreaId: payload.thematic_area_id, actor });
+	if (payload.module_id) {
+		await assertModuleAndScope({ moduleId: payload.module_id, thematicAreaId: payload.thematic_area_id, actor });
+	} else if (!await repository.getThematicAreaById(payload.thematic_area_id)) {
+		throw new AppError('Thematic area not found.', 404, 'NOT_FOUND');
+	}
 
 	await assertFileAndTypeMatch({
 		fileId: payload.file_id,
 		type: payload.type,
 	});
 
-	const created = await sequelize.transaction(async (transaction) => {
-		const record = await repository.create({
-			title: payload.title,
-			type: payload.type,
-			thematic_area_id: payload.thematic_area_id,
-			module_id: payload.module_id,
-			file_id: payload.file_id,
-			url: payload.url || null,
-			category: payload.category,
-			is_required: payload.is_required,
-			created_by: actor.id,
-			updated_by: actor.id,
-		}, transaction);
+	let created;
+	try {
+		created = await sequelize.transaction(async (transaction) => {
+			if (THEMATIC_AREA_CATEGORIES.includes(payload.category)
+				&& await repository.findThematicAreaMaterial({
+					thematicAreaId: payload.thematic_area_id,
+					category: payload.category,
+					transaction,
+				})) {
+				throw new AppError(
+					`A current ${payload.category} already exists for this thematic area. Update it to replace the material.`,
+					409,
+					'THEMATIC_AREA_MATERIAL_EXISTS'
+				);
+			}
 
-		return repository.findById(record.id, { transaction });
-	});
+			const record = await repository.create({
+				title: payload.title,
+				type: payload.type,
+				thematic_area_id: payload.thematic_area_id,
+				module_id: payload.module_id,
+				file_id: payload.file_id,
+				url: payload.url || null,
+				category: payload.category,
+				is_required: payload.is_required,
+				created_by: actor.id,
+				updated_by: actor.id,
+			}, transaction);
 
+			return repository.findById(record.id, { transaction });
+		});
+	} catch (error) {
+		if (error.name === 'SequelizeUniqueConstraintError'
+			&& (error.parent?.constraint === 'uq_resources_thematic_area_material'
+				|| error.original?.constraint === 'uq_resources_thematic_area_material')) {
+			throw new AppError(
+				`A current ${payload.category} already exists for this thematic area. Update it to replace the material.`,
+				409,
+				'THEMATIC_AREA_MATERIAL_EXISTS'
+			);
+		}
+		throw error;
+	}
 	return toResource(created);
 }
 
@@ -365,7 +408,22 @@ async function listResources(query, actor) {
 		} else {
 			where.thematic_area_id = { [Op.in]: accessibleThematicAreaIds };
 		}
-		where.module_id = where.module_id || { [Op.ne]: null };
+		const moduleResourceFilter = {
+			[Op.and]: [
+				{ module_id: { [Op.ne]: null } },
+				{ category: { [Op.notIn]: THEMATIC_AREA_CATEGORIES } },
+			],
+		};
+		const thematicAreaMaterialFilter = {
+			module_id: null,
+			category: { [Op.in]: THEMATIC_AREA_CATEGORIES },
+		};
+		where[Op.and] = [
+			...(where[Op.and] || []),
+			parsed.module_id === undefined
+				? { [Op.or]: [moduleResourceFilter, thematicAreaMaterialFilter] }
+				: { category: { [Op.notIn]: THEMATIC_AREA_CATEGORIES } },
+		];
 		moduleWhere = { thematic_area_id: { [Op.in]: accessibleThematicAreaIds }, status: 'published', is_published: true, is_authorized: true };
 	} else if (role === Role.MENTEE) {
 		const assignments = await models.ResourceAssignment.findAll({
@@ -392,7 +450,7 @@ async function listResources(query, actor) {
 					thematic_area_id: module.thematic_area_id,
 					[Op.or]: [
 						{ category: null },
-						{ category: { [Op.notIn]: [LearningMaterialCategory.FACILITATOR_GUIDE, 'ANSWER_KEY'] } },
+						{ category: { [Op.notIn]: [...THEMATIC_AREA_CATEGORIES, 'ANSWER_KEY'] } },
 					],
 				},
 				attributes: ['id'],
@@ -415,20 +473,9 @@ async function listResources(query, actor) {
 			const participantManuals = await models.Resource.findAll({
 				where: {
 					category: LearningMaterialCategory.PARTICIPANT_MANUAL,
+					module_id: null,
 					thematic_area_id: { [Op.in]: thematicAreaIds },
 				},
-				include: [{
-					model: models.LearningModule,
-					as: 'module',
-					required: true,
-					where: {
-						status: 'published',
-						is_published: true,
-						is_authorized: true,
-						thematic_area_id: { [Op.in]: thematicAreaIds },
-					},
-					attributes: ['id'],
-				}],
 				attributes: ['id'],
 			});
 			authorizedResourceIds.push(...participantManuals.map((resource) => Number(resource.id)));
@@ -449,12 +496,15 @@ async function listResources(query, actor) {
 		offset,
 		order: [['id', 'DESC']],
 		moduleWhere,
-		requireModule: role === Role.MENTOR,
+		requireModule: false,
 	});
 	const visibleRows = role === Role.MENTOR
 		? rows.filter((resource) => {
 			if (!resource.thematic_area_id) return false;
 			if (!accessibleThematicAreaIds.includes(Number(resource.thematic_area_id))) return false;
+			if (THEMATIC_AREA_CATEGORIES.includes(resource.category)) {
+				return resource.module_id == null && !MENTOR_RESTRICTED_CATEGORIES.includes(resource.category);
+			}
 			const module = resource.module || null;
 			return isModulePublishedAndAuthorized(module)
 				&& Number(module.thematic_area_id) === Number(resource.thematic_area_id)
@@ -711,20 +761,9 @@ async function listMyResourceAssignments(actor) {
 		const participantManuals = await models.Resource.findAll({
 			where: {
 				category: LearningMaterialCategory.PARTICIPANT_MANUAL,
+				module_id: null,
 				thematic_area_id: { [Op.in]: thematicAreaIds },
 			},
-			include: [{
-				model: models.LearningModule,
-				as: 'module',
-				required: true,
-				where: {
-					status: 'published',
-					is_published: true,
-					is_authorized: true,
-					thematic_area_id: { [Op.in]: thematicAreaIds },
-				},
-				attributes: ['id'],
-			}],
 		});
 		const assignedResourceIds = new Set(visible.map((entry) => Number(entry.resourceId)));
 		for (const resource of participantManuals) {
@@ -889,9 +928,14 @@ async function updateResource(id, body, actor) {
 	const nextModuleId = payload.module_id !== undefined ? payload.module_id : existing.module_id;
 	const nextRequired = payload.is_required !== undefined ? payload.is_required : existing.is_required;
 	const nextCategory = payload.category !== undefined ? payload.category : existing.category;
+	const isThematicAreaMaterialPromotion = THEMATIC_AREA_CATEGORIES.includes(existing.category)
+		&& THEMATIC_AREA_CATEGORIES.includes(nextCategory)
+		&& nextModuleId == null;
 	const assignmentHistory = await repository.countAssignmentsForResource(id);
 	if (assignmentHistory > 0
-		&& ((payload.module_id !== undefined && Number(nextModuleId) !== Number(existing.module_id))
+		&& ((payload.module_id !== undefined
+			&& Number(nextModuleId) !== Number(existing.module_id)
+			&& !isThematicAreaMaterialPromotion)
 			|| (payload.is_required !== undefined && Boolean(nextRequired) !== Boolean(existing.is_required)))) {
 		throw new AppError(
 			'Resource module and required status cannot change after assignment history exists.',
@@ -936,6 +980,21 @@ async function updateResource(id, body, actor) {
 		}
 	}
 
+	if (THEMATIC_AREA_CATEGORIES.includes(nextCategory) && effectiveModuleId == null) {
+		const currentMaterial = await repository.findThematicAreaMaterial({
+			thematicAreaId: effectiveThematicAreaId,
+			category: nextCategory,
+			excludeId: id,
+		});
+		if (currentMaterial) {
+			throw new AppError(
+				`A current ${nextCategory} already exists for this thematic area.`,
+				409,
+				'THEMATIC_AREA_MATERIAL_EXISTS'
+			);
+		}
+	}
+
 	const effectiveFileId = payload.file_id !== undefined ? payload.file_id : existing.file_id;
 	const effectiveType = payload.type !== undefined ? payload.type : existing.type;
 
@@ -951,9 +1010,23 @@ async function updateResource(id, body, actor) {
 		updated_by: actor.id,
 	};
 
-	const updated = await sequelize.transaction(async (transaction) => {
-		return repository.update(id, updateData, transaction);
-	});
+	let updated;
+	try {
+		updated = await sequelize.transaction(async (transaction) => {
+			return repository.update(id, updateData, transaction);
+		});
+	} catch (error) {
+		if (error.name === 'SequelizeUniqueConstraintError'
+			&& (error.parent?.constraint === 'uq_resources_thematic_area_material'
+				|| error.original?.constraint === 'uq_resources_thematic_area_material')) {
+			throw new AppError(
+				`A current ${nextCategory} already exists for this thematic area.`,
+				409,
+				'THEMATIC_AREA_MATERIAL_EXISTS'
+			);
+		}
+		throw error;
+	}
 
 	return toResource(updated);
 }

@@ -22,6 +22,7 @@ const retireHierarchicalResourcesMigration = require('../../src/database/migrati
 const resourceAssignmentLifecycleMigration = require('../../src/database/migrations/20261103000000-add-resource-assignment-lifecycle');
 const resourceAssignmentScopeMigration = require('../../src/database/migrations/20261113010000-add-resource-assignment-scope-snapshots');
 const resourceMaterialClassificationMigration = require('../../src/database/migrations/20261113000000-add-resource-learning-material-classification');
+const thematicAreaMaterialIndexMigration = require('../../src/database/migrations/20261211000000-add-thematic-area-material-unique-index');
 const learningRepository = require('../../src/repositories/learning.repository');
 const { generateAccessToken } = require('../../src/utils/token.util');
 const { inspectUploadedFile } = require('../../src/config/multer');
@@ -153,6 +154,45 @@ describe('Resources CRUD API (Step 5)', () => {
 	});
 
 	describe('Database Migration & Rollback', () => {
+		it('should enforce one module-independent manual or guide while preserving module-linked history', async () => {
+			const isolatedSequelize = new Sequelize({ dialect: 'sqlite', storage: ':memory:', logging: false });
+			const qi = isolatedSequelize.getQueryInterface();
+
+			try {
+				await qi.createTable('resources', {
+					id: { type: DataTypes.INTEGER, primaryKey: true, autoIncrement: true },
+					thematic_area_id: DataTypes.INTEGER,
+					module_id: DataTypes.INTEGER,
+					category: DataTypes.STRING,
+				});
+				await qi.bulkInsert('resources', [
+					{ thematic_area_id: 7, module_id: 12, category: 'PARTICIPANT_MANUAL' },
+					{ thematic_area_id: 7, module_id: 14, category: 'PARTICIPANT_MANUAL' },
+				]);
+
+				await thematicAreaMaterialIndexMigration.up(qi);
+				const indexes = await qi.showIndex('resources');
+				assert.ok(indexes.some((index) => index.name === 'uq_resources_thematic_area_material'));
+				await qi.bulkInsert('resources', [
+					{ thematic_area_id: 7, module_id: null, category: 'PARTICIPANT_MANUAL' },
+				]);
+				await assert.rejects(qi.bulkInsert('resources', [
+					{ thematic_area_id: 7, module_id: null, category: 'PARTICIPANT_MANUAL' },
+				]));
+				await qi.bulkInsert('resources', [
+					{ thematic_area_id: 7, module_id: 15, category: 'PARTICIPANT_MANUAL' },
+					{ thematic_area_id: 7, module_id: null, category: 'FACILITATOR_GUIDE' },
+				]);
+				const [rows] = await isolatedSequelize.query('SELECT COUNT(*) AS total FROM resources');
+				assert.equal(Number(rows[0].total), 5);
+
+				await thematicAreaMaterialIndexMigration.down(qi);
+				assert.equal((await qi.showIndex('resources')).some((index) => index.name === 'uq_resources_thematic_area_material'), false);
+			} finally {
+				await isolatedSequelize.close();
+			}
+		});
+
 		it('should add module_id column and rollback cleanly in an isolated schema', async () => {
 			const isolatedSequelize = new Sequelize({ dialect: 'sqlite', storage: ':memory:', logging: false });
 			const qi = isolatedSequelize.getQueryInterface();
@@ -343,7 +383,6 @@ describe('Resources CRUD API (Step 5)', () => {
 				title: 'Malaria Treatment Protocol',
 				type: 'pdf',
 				thematic_area_id: 1,
-				module_id: 1,
 				file_id: 1,
 				category: 'PARTICIPANT_MANUAL',
 			}, admin);
@@ -352,12 +391,11 @@ describe('Resources CRUD API (Step 5)', () => {
 			assert.equal(resource.title, 'Malaria Treatment Protocol');
 			assert.equal(resource.type, 'pdf');
 			assert.equal(resource.thematicAreaId, 1);
-			assert.equal(resource.moduleId, 1);
+			assert.equal(resource.moduleId, null);
 			assert.equal(resource.fileId, 1);
 			assert.equal(resource.createdBy, 1);
 			assert.equal(resource.updatedBy, 1);
-			assert.ok(resource.module);
-			assert.equal(resource.module.title, 'Malaria Guidelines Module');
+			assert.equal(resource.module, null);
 			assert.ok(resource.file);
 			assert.equal(resource.file.mimeType, 'application/pdf');
 
@@ -376,7 +414,7 @@ describe('Resources CRUD API (Step 5)', () => {
 			const created = [];
 			const cases = [
 				{ category: 'PARTICIPANT_MANUAL', type: 'pdf', file_id: 1, is_required: true },
-				{ category: 'POWERPOINT_PRESENTATION', type: 'presentation', file_id: 5, is_required: true },
+				{ category: 'POWERPOINT_PRESENTATION', type: 'presentation', file_id: 5, is_required: true, module_id: 1 },
 				{ category: 'FACILITATOR_GUIDE', type: 'pdf', file_id: 1 },
 			];
 
@@ -385,7 +423,6 @@ describe('Resources CRUD API (Step 5)', () => {
 					const resource = await service.createResource({
 						title: item.category,
 						thematic_area_id: 1,
-						module_id: 1,
 						...item,
 					}, admin);
 					created.push(resource.id);
@@ -397,7 +434,6 @@ describe('Resources CRUD API (Step 5)', () => {
 					title: 'Non-examination Stage',
 					type: 'pdf',
 					thematic_area_id: 1,
-					module_id: 1,
 					file_id: 1,
 					category: 'PARTICIPANT_MANUAL',
 					exam_stage: 'PRE_TEST',
@@ -444,13 +480,121 @@ describe('Resources CRUD API (Step 5)', () => {
 			}
 		});
 
+		it('uploads manuals and facilitator guides once per thematic area and replaces them in place', async () => {
+			const admin = { id: 1, role: Role.ADMIN };
+			const uploadedIds = [];
+			const resourceIds = [];
+			try {
+				const manualUpload = await uploadsService.createUpload({
+					actor: admin,
+					context: 'resource',
+					upload: {
+						body: Buffer.from('%PDF participant manual'),
+						mimeType: 'application/pdf',
+						originalName: 'participant-manual.pdf',
+					},
+				});
+				uploadedIds.push(manualUpload.id);
+				const manual = await service.createResource({
+					title: 'Area 1 Participant Manual',
+					type: 'pdf',
+					thematic_area_id: 1,
+					file_id: manualUpload.id,
+					category: 'PARTICIPANT_MANUAL',
+				}, admin);
+				resourceIds.push(manual.id);
+				assert.equal(manual.moduleId, null);
+				assert.equal(manual.thematicAreaId, 1);
+				await assert.rejects(service.createResource({
+					title: 'Duplicate Area 1 Participant Manual',
+					type: 'pdf',
+					thematic_area_id: 1,
+					file_id: manualUpload.id,
+					category: 'PARTICIPANT_MANUAL',
+				}, admin), { statusCode: 409, code: 'THEMATIC_AREA_MATERIAL_EXISTS' });
+
+				const replacement = await service.updateResource(manual.id, {
+					title: 'Replaced Area 1 Participant Manual',
+					file_id: 2,
+					type: 'audio',
+				}, admin);
+				assert.equal(replacement.id, manual.id);
+				assert.equal(replacement.moduleId, null);
+				assert.equal(replacement.fileId, 2);
+
+				const guideUpload = await uploadsService.createUpload({
+					actor: admin,
+					context: 'resource',
+					upload: {
+						body: Buffer.from('%PDF facilitator guide'),
+						mimeType: 'application/pdf',
+						originalName: 'facilitator-guide.pdf',
+					},
+				});
+				uploadedIds.push(guideUpload.id);
+				const guide = await service.createResource({
+					title: 'Area 1 Facilitator Guide',
+					type: 'pdf',
+					thematic_area_id: 1,
+					file_id: guideUpload.id,
+					category: 'FACILITATOR_GUIDE',
+				}, admin);
+				resourceIds.push(guide.id);
+				assert.equal(guide.moduleId, null);
+				assert.equal(guide.isRequired, false);
+				await assert.rejects(service.createResource({
+					title: 'Duplicate Area 1 Facilitator Guide',
+					type: 'pdf',
+					thematic_area_id: 1,
+					file_id: guideUpload.id,
+					category: 'FACILITATOR_GUIDE',
+					is_required: false,
+				}, admin), { statusCode: 409, code: 'THEMATIC_AREA_MATERIAL_EXISTS' });
+			} finally {
+				for (const id of resourceIds) await service.deleteResource(id, admin);
+				for (const id of uploadedIds) await uploadsService.deleteUpload(id, admin);
+			}
+		});
+
+		it('allows a historical manual with assignment history to be promoted out of its module', async () => {
+			const admin = { id: 1, role: Role.ADMIN };
+			const manual = await service.createResource({
+				title: 'Historical participant manual',
+				type: 'pdf',
+				thematic_area_id: 1,
+				file_id: 1,
+				category: 'PARTICIPANT_MANUAL',
+			}, admin);
+			const legacyAssignment = await models.ResourceAssignment.create({
+				resource_id: manual.id,
+				mentor_id: 4,
+				mentee_id: 5,
+				facility_id: 1,
+				module_id: 1,
+				cycle_id: 1,
+				thematic_area_id: 1,
+				assignment_status: 'completed',
+				assigned_by: 4,
+				assigned_at: new Date(),
+			});
+
+			try {
+				await models.Resource.update({ module_id: 1 }, { where: { id: manual.id } });
+				const promoted = await service.updateResource(manual.id, { module_id: null }, admin);
+				assert.equal(promoted.moduleId, null);
+				assert.equal((await models.ResourceAssignment.findByPk(legacyAssignment.id)).module_id, 1);
+			} finally {
+				await legacyAssignment.destroy();
+				await service.deleteResource(manual.id, admin);
+			}
+		});
+
 		it('should validate classification changes through the existing Resource update API', async () => {
 			const admin = { id: 1, role: Role.ADMIN };
 			const resource = await service.createResource({
 				title: 'Classification Update',
 				type: 'pdf',
 				thematic_area_id: 1,
-				module_id: 1,
 				file_id: 1,
 				category: 'PARTICIPANT_MANUAL',
 			}, admin);
@@ -459,7 +603,6 @@ describe('Resources CRUD API (Step 5)', () => {
 				await assert.rejects(service.updateResource(resource.id, { category: 'ANSWER_KEY' }, admin), { code: 'VALIDATION_ERROR' });
 				const guide = await service.updateResource(resource.id, {
 					category: 'FACILITATOR_GUIDE',
-					module_id: 1,
 					is_required: false,
 				}, admin);
 				assert.equal(guide.isRequired, false);
@@ -475,7 +618,6 @@ describe('Resources CRUD API (Step 5)', () => {
 					title: 'Test',
 					type: 'pdf',
 					thematic_area_id: 1,
-					module_id: 1,
 					file_id: 9999, // Non-existent file
 					category: 'PARTICIPANT_MANUAL',
 				}, admin),
@@ -483,18 +625,17 @@ describe('Resources CRUD API (Step 5)', () => {
 			);
 		});
 
-		it('should reject missing module', async () => {
+		it('should reject missing module for module-specific learning materials', async () => {
 			const admin = { id: 1, role: Role.ADMIN };
 			await assert.rejects(
 				service.createResource({
 					title: 'Test',
 					type: 'pdf',
 					thematic_area_id: 1,
-					module_id: 9999, // Non-existent module
 					file_id: 1,
-					category: 'PARTICIPANT_MANUAL',
+					category: 'POWERPOINT_PRESENTATION',
 				}, admin),
-				{ statusCode: 404 }
+				{ statusCode: 400, code: 'VALIDATION_ERROR' }
 			);
 		});
 
@@ -508,7 +649,7 @@ describe('Resources CRUD API (Step 5)', () => {
 					thematic_area_id: 2,
 					module_id: 1,
 					file_id: 1,
-					category: 'PARTICIPANT_MANUAL',
+					category: 'POWERPOINT_PRESENTATION',
 				}, admin),
 				{ statusCode: 400, code: 'MODULE_THEMATIC_AREA_MISMATCH' }
 			);
@@ -524,7 +665,7 @@ describe('Resources CRUD API (Step 5)', () => {
 					thematic_area_id: 1,
 					module_id: 1,
 					file_id: 1,
-					category: 'PARTICIPANT_MANUAL',
+					category: 'POWERPOINT_PRESENTATION',
 				}, admin),
 				{ statusCode: 400, code: 'MIME_TYPE_MISMATCH' }
 			);
@@ -540,7 +681,7 @@ describe('Resources CRUD API (Step 5)', () => {
 					thematic_area_id: 1,
 					module_id: 1,
 					file_id: 4,
-					category: 'PARTICIPANT_MANUAL',
+					category: 'POWERPOINT_PRESENTATION',
 				}, admin),
 				{ statusCode: 400, code: 'UNSUPPORTED_MEDIA_TYPE' }
 			);
@@ -556,7 +697,6 @@ describe('Resources CRUD API (Step 5)', () => {
 				title: 'Facility 1 Malaria PDF',
 				type: 'pdf',
 				thematic_area_id: 1,
-				module_id: 1,
 				file_id: 1,
 				category: 'PARTICIPANT_MANUAL',
 			}, admin);
@@ -565,7 +705,6 @@ describe('Resources CRUD API (Step 5)', () => {
 				title: 'Facility 2 HIV Video',
 				type: 'video',
 				thematic_area_id: 2,
-				module_id: 2,
 				file_id: 3,
 				category: 'PARTICIPANT_MANUAL',
 			}, admin);
@@ -648,7 +787,7 @@ describe('Resources CRUD API (Step 5)', () => {
 				thematic_area_id: 1,
 				module_id: 1,
 				file_id: 1,
-				category: 'PARTICIPANT_MANUAL',
+				category: 'POWERPOINT_PRESENTATION',
 			}, admin);
 
 			draftModuleResource = await service.createResource({
@@ -657,7 +796,7 @@ describe('Resources CRUD API (Step 5)', () => {
 				thematic_area_id: 1,
 				module_id: 3, // unpublishedModule
 				file_id: 1,
-				category: 'PARTICIPANT_MANUAL',
+				category: 'POWERPOINT_PRESENTATION',
 			}, admin);
 		});
 
@@ -737,6 +876,78 @@ describe('Resources CRUD API (Step 5)', () => {
 
 			const res = await service.getResource(authorizedResource.id, mentor);
 			assert.equal(res.id, authorizedResource.id);
+		});
+
+		it('serves thematic-area manuals to assigned mentees and restricts guides to assigned mentors', async () => {
+			const admin = { id: 1, role: Role.ADMIN };
+			const mentor = await models.User.create({
+				email: 'thematic-material-access-mentor@cbcm.org',
+				role: Role.MENTOR,
+				status: 'active',
+				facility_id: 1,
+				password_hash: 'hash',
+				must_change_password: false,
+			});
+			const unassignedMentor = await models.User.create({
+				email: 'thematic-material-unassigned-mentor@cbcm.org',
+				role: Role.MENTOR,
+				status: 'active',
+				facility_id: 1,
+				password_hash: 'hash',
+				must_change_password: false,
+			});
+			const assignment = await models.Assignment.create({
+				mentor_id: mentor.id,
+				mentee_id: 5,
+				facility_id: 1,
+				cycle_id: 1,
+				thematic_area_id: 1,
+				status: 'active',
+			});
+			const manual = await service.createResource({
+				title: 'Area 1 Participant Manual',
+				type: 'pdf',
+				thematic_area_id: 1,
+				file_id: 1,
+				category: 'PARTICIPANT_MANUAL',
+			}, admin);
+			const guide = await service.createResource({
+				title: 'Area 1 Facilitator Guide',
+				type: 'pdf',
+				thematic_area_id: 1,
+				file_id: 1,
+				category: 'FACILITATOR_GUIDE',
+			}, admin);
+
+			try {
+				const mentee = { id: 5, role: Role.MENTEE, facility_id: 1 };
+				const assignedMentor = { id: mentor.id, role: Role.MENTOR, facility_id: 1 };
+				assert.equal((await service.getResource(manual.id, mentee)).id, manual.id);
+				const menteeList = await service.listResources({
+					thematic_area_id: 1,
+					category: 'PARTICIPANT_MANUAL',
+				}, mentee);
+				assert.ok(menteeList.items.some((resource) => resource.id === manual.id));
+				await assert.rejects(service.getResource(guide.id, mentee), { statusCode: 403 });
+				await assert.rejects(service.getResource(manual.id, { id: 6, role: Role.MENTEE }), { statusCode: 403 });
+				assert.equal((await service.getResource(guide.id, assignedMentor)).id, guide.id);
+				const mentorList = await service.listResources({
+					thematic_area_id: 1,
+					category: 'FACILITATOR_GUIDE',
+				}, assignedMentor);
+				assert.ok(mentorList.items.some((resource) => resource.id === guide.id));
+				await assert.rejects(service.getResource(guide.id, {
+					id: unassignedMentor.id,
+					role: Role.MENTOR,
+					facility_id: 1,
+				}), { statusCode: 403 });
+			} finally {
+				await service.deleteResource(manual.id, admin);
+				await service.deleteResource(guide.id, admin);
+				await assignment.destroy();
+				await mentor.destroy();
+				await unassignedMentor.destroy();
+			}
 		});
 
 		it('should upload, associate, and serve both PowerPoint formats to authorized mentors', async () => {
@@ -1015,6 +1226,13 @@ describe('Resources CRUD API (Step 5)', () => {
 
 		it('should grant participant manual access from thematic-area assignment', async () => {
 			const mentee = { id: 5, role: Role.MENTEE, facility_id: 1 };
+			const manual = await service.createResource({
+				title: 'Thematic-area participant manual',
+				type: 'pdf',
+				thematic_area_id: 1,
+				file_id: 1,
+				category: 'PARTICIPANT_MANUAL',
+			}, { id: 1, role: Role.ADMIN });
 			await models.LearningModuleProgress.create({
 				mentee_id: 5,
 				module_id: 1,
@@ -1026,7 +1244,9 @@ describe('Resources CRUD API (Step 5)', () => {
 				where: { resource_id: authorizedResource.id, mentee_id: 5 },
 			});
 
-			assert.equal((await service.getResource(authorizedResource.id, mentee)).id, authorizedResource.id);
+			assert.equal((await service.getResource(manual.id, mentee)).id, manual.id);
+			await assert.rejects(service.getResource(manual.id, { id: 6, role: Role.MENTEE }), { statusCode: 403 });
+			await service.deleteResource(manual.id, { id: 1, role: Role.ADMIN });
 		});
 
 		it('should reject content access when an individual resource assignment is revoked', async () => {
@@ -1047,7 +1267,7 @@ describe('Resources CRUD API (Step 5)', () => {
 				revoked_by: 4,
 			});
 
-			assert.equal((await service.getResource(authorizedResource.id, mentee)).id, authorizedResource.id);
+			await assert.rejects(service.getResource(authorizedResource.id, mentee), { statusCode: 403 });
 			const history = await models.ResourceAssignment.findOne({
 				where: { resource_id: authorizedResource.id, mentee_id: 5, assignment_status: 'revoked' },
 			});
@@ -1090,7 +1310,7 @@ describe('Resources CRUD API (Step 5)', () => {
 				revoked_by: 4,
 			});
 
-			assert.equal((await service.getResource(authorizedResource.id, mentee)).id, authorizedResource.id);
+			await assert.rejects(service.getResource(authorizedResource.id, mentee), { statusCode: 403 });
 			await assert.rejects(service.completeMyResourceAssignment(authorizedResource.id, 1, mentee), { statusCode: 404 });
 		});
 
@@ -1122,7 +1342,7 @@ describe('Resources CRUD API (Step 5)', () => {
 			const revoked = await service.revokeResourceAssignmentById(legacy.id, { id: 4, role: Role.MENTOR });
 			assert.equal(revoked.status, 'revoked');
 			assert.equal(new Date(revoked.completedAt).getTime(), new Date(repeatedCompletion.completedAt).getTime());
-			assert.equal((await service.getResource(authorizedResource.id, mentee)).id, authorizedResource.id);
+			await assert.rejects(service.getResource(authorizedResource.id, mentee), { statusCode: 403 });
 			await models.ResourceAssignment.destroy({ where: { id: legacy.id } });
 		});
 
@@ -1195,7 +1415,7 @@ describe('Resources CRUD API (Step 5)', () => {
 			const denied = await request(app)
 				.get(`/api/v1/resources/${authorizedResource.id}/content`)
 				.set('Authorization', `Bearer ${menteeToken}`);
-			assert.equal(denied.status, 200);
+			assert.equal(denied.status, 403);
 
 			const otherMentor = await models.User.create({
 				email: 'other-mentor@cbcm.org',
@@ -1264,6 +1484,20 @@ describe('Resources CRUD API (Step 5)', () => {
 				status: 'active',
 				assigned_at: new Date(),
 			});
+			const thematicManual = await service.createResource({
+				title: 'Module completion external manual',
+				type: 'pdf',
+				thematic_area_id: 1,
+				file_id: 1,
+				category: 'PARTICIPANT_MANUAL',
+			}, { id: 1, role: Role.ADMIN });
+			const thematicGuide = await service.createResource({
+				title: 'Module completion external facilitator guide',
+				type: 'pdf',
+				thematic_area_id: 1,
+				file_id: 1,
+				category: 'FACILITATOR_GUIDE',
+			}, { id: 1, role: Role.ADMIN });
 
 			const mentorToken = generateAccessToken(mentorUser);
 			const menteeToken = generateAccessToken(menteeUser);
@@ -1321,7 +1555,7 @@ describe('Resources CRUD API (Step 5)', () => {
 				thematic_area_id: 2,
 				module_id: 2,
 				file_id: 3,
-				category: 'PARTICIPANT_MANUAL',
+				category: 'POWERPOINT_PRESENTATION',
 			}, { id: 1, role: Role.ADMIN });
 			const unauthorizedModule = await request(app)
 				.post(`/api/v1/learning/modules/2/resources/${otherModuleResource.id}/assignments`)
@@ -1392,6 +1626,7 @@ describe('Resources CRUD API (Step 5)', () => {
 				.set(moduleProgressHeaders);
 			assert.equal(resourceProgressGet.status, 200);
 			assert.equal(resourceProgressGet.body.data.cycleId, 1);
+			assert.equal(resourceProgressGet.body.data.totalRequiredResources, 1);
 			assert.equal(resourceProgressGet.body.data.completionPercentage, 100);
 			const confirmation = await request(app)
 				.post('/api/v1/learning/my/modules/1/confirm-completion?cycleId=1')
@@ -1416,7 +1651,7 @@ describe('Resources CRUD API (Step 5)', () => {
 				thematic_area_id: 1,
 				module_id: 1,
 				file_id: 1,
-				category: 'PARTICIPANT_MANUAL',
+				category: 'POWERPOINT_PRESENTATION',
 			}, { id: 1, role: Role.ADMIN }), { statusCode: 409, code: 'RESOURCE_REQUIREMENTS_LOCKED' });
 			const listAfterCompletion = await request(app)
 				.get('/api/v1/learning/my/resources')
@@ -1452,7 +1687,7 @@ describe('Resources CRUD API (Step 5)', () => {
 			const deniedContent = await request(app)
 				.get(`/api/v1/learning/my/resources/${authorizedResource.id}/content`)
 				.set('Authorization', [String.fromCharCode(66, 101, 97, 114, 101, 114), menteeToken].join(' '));
-			assert.equal(deniedContent.status, 200);
+			assert.equal(deniedContent.status, 403);
 
 			const reassigned = await request(app)
 				.post(assignmentPath)
@@ -1532,6 +1767,8 @@ describe('Resources CRUD API (Step 5)', () => {
 				where: { resource_id: authorizedResource.id, mentee_id: 5 },
 			});
 			await models.Assignment.destroy({ where: { mentor_id: 4, mentee_id: 5 } });
+			await service.deleteResource(thematicManual.id, { id: 1, role: Role.ADMIN });
+			await service.deleteResource(thematicGuide.id, { id: 1, role: Role.ADMIN });
 			await service.deleteResource(otherModuleResource.id, { id: 1, role: Role.ADMIN });
 		});
 
@@ -1565,7 +1802,7 @@ describe('Resources CRUD API (Step 5)', () => {
 					thematic_area_id: 1,
 					module_id: module.id,
 					file_id: 1,
-					category: 'PARTICIPANT_MANUAL',
+					category: 'POWERPOINT_PRESENTATION',
 					is_required: true,
 				});
 				cycleMappings.push(
@@ -1829,7 +2066,7 @@ describe('Resources CRUD API (Step 5)', () => {
 				thematic_area_id: 1,
 				module_id: 1,
 				file_id: 2,
-				category: 'PARTICIPANT_MANUAL',
+				category: 'POWERPOINT_PRESENTATION',
 				is_required: false,
 			}, admin);
 
@@ -1932,7 +2169,6 @@ describe('Resources CRUD API (Step 5)', () => {
 					title: 'HTTP Created Resource',
 					type: 'pdf',
 					thematic_area_id: 2,
-					module_id: 2,
 					file_id: 1,
 					category: 'PARTICIPANT_MANUAL',
 				});

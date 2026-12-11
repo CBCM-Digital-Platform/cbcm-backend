@@ -191,11 +191,11 @@ test('Resource progress calculation counts each required visible Resource once',
 		{ id: 4, resource_id: 3, assignment_status: 'active', completed_at: new Date(), assigned_at: new Date('2026-01-01') },
 	];
 	const progress = resourceProgressService.calculateResourceProgress(resources, assignments);
-	assert.equal(progress.totalRequiredResources, 4);
-	assert.equal(progress.completedRequiredResources, 2);
+	assert.equal(progress.totalRequiredResources, 3);
+	assert.equal(progress.completedRequiredResources, 1);
 	assert.equal(progress.incompleteRequiredResources, 2);
-	assert.equal(progress.completionPercentage, 50);
-	assert.equal(progress.resources.length, 4);
+	assert.equal(progress.completionPercentage, 33);
+	assert.equal(progress.resources.length, 3);
 });
 
 test('latest assignment overrides older completions and zero requirements remain at zero percent', () => {
