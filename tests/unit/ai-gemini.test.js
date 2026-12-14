@@ -1,5 +1,8 @@
 process.env.NODE_ENV = 'test';
 process.env.DATABASE_URL = process.env.DATABASE_URL || 'postgresql://test:test@127.0.0.1:5432/cbcm_test';
+// These tests exercise the Gemini provider directly; pin the chat provider
+// regardless of the developer's local LLM_PROVIDER setting.
+process.env.LLM_PROVIDER = 'gemini';
 
 const assert = require('node:assert/strict');
 const { test } = require('node:test');

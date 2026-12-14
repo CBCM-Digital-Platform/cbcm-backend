@@ -1,6 +1,7 @@
 const { sequelize } = require('../models');
 const AppError = require('../errors/app-error');
 const Role = require('../enums/role.enum');
+const env = require('../config/env');
 const { getLlmProvider } = require('../providers/llm.provider');
 const { getRagRetriever, ROLE_ACCESS_SCOPE } = require('../providers/rag-retriever.provider');
 const repository = require('../repositories/ai-assistant.repository');
@@ -8,11 +9,14 @@ const safetyService = require('./ai-safety.service');
 const usageService = require('./ai-usage.service');
 const contextService = require('./ai-context.service');
 const assistantService = require('./ai-assistant.service');
+const verificationService = require('./ai-answer-verification.service');
 const { buildMenteePrompt } = require('../prompts/mentee.prompt');
 const { buildMentorPrompt } = require('../prompts/mentor.prompt');
 const { buildSourcesFooter } = require('../prompts/system.prompt');
 
 const CHAT_ROLES = Object.freeze([Role.MENTEE, Role.MENTOR, Role.FACILITY_ADMIN, Role.ADMIN]);
+
+const SAFE_ABSTENTION = 'I could not verify an answer against the approved CBCM knowledge base, so I do not want to give you information I cannot stand behind. Please rephrase your question, consult your mentor or supervisor, or review the approved learning materials.';
 
 function toCitation(chunk) {
 	return {
@@ -36,7 +40,92 @@ function dedupeChunks(chunks) {
 	});
 }
 
-async function sendMessage({ user, conversationId, content, llm, retriever } = {}) {
+/**
+ * Generation + verification pipeline.
+ *
+ * Technical failures (429/5xx/timeouts) advance to the next configured model.
+ * Successful-but-unverified answers also advance — quality fallback is
+ * application-level because OpenRouter's models[] routing cannot detect
+ * hallucinated-but-HTTP-200 responses.
+ *
+ * Returns { generated, attempts, verifications, verification, exhausted }.
+ * `exhausted` means candidates were produced but none passed verification;
+ * the caller must abstain rather than return an unverified answer.
+ */
+async function runGenerationPipeline({ provider, prompt, question, chunks, role, verifier, maxFallbacks }) {
+	const verifyActive = verifier ? true : verificationService.isVerificationActive();
+	const verify = verifier || verificationService;
+	const models = typeof provider.generationModels === 'function' ? provider.generationModels() : [];
+	const candidates = models.length ? models.slice(0, 1 + maxFallbacks) : [undefined];
+	const attempts = [];
+	const verifications = [];
+	let lastTechnicalError = null;
+	let sawCandidate = false;
+
+	for (const model of candidates) {
+		let generated;
+		try {
+			generated = await provider.generateContent({
+				contents: [{ role: 'user', parts: [{ text: prompt }] }],
+				model,
+			});
+		} catch (error) {
+			attempts.push({
+				model: model || null,
+				outcome: 'technical_error',
+				code: error?.code || 'AI_ERROR',
+			});
+			lastTechnicalError = error;
+			continue;
+		}
+		sawCandidate = true;
+		const generationAttempt = {
+			model: generated.model || model || null,
+			outcome: 'candidate',
+			usage: generated.usage || null,
+		};
+		attempts.push(generationAttempt);
+		if (!verifyActive) {
+			return {
+				generated,
+				attempts,
+				verifications,
+				verification: null,
+				exhausted: false,
+				fallbackUsed: attempts.length > 1,
+			};
+		}
+		const verdict = await verify.verifyAnswer({
+			question,
+			chunks,
+			answer: generated.text,
+			role,
+		});
+		verifications.push({
+			model: verdict?.model || null,
+			verdict: verdict?.verdict || 'fail',
+			usage: verdict?.usage || null,
+		});
+		generationAttempt.outcome = verdict?.verdict === 'pass' ? 'accepted' : (verdict?.verdict || 'rejected');
+		if (verdict?.verdict === 'pass') {
+			return {
+				generated,
+				attempts,
+				verifications,
+				verification: verdict,
+				exhausted: false,
+				fallbackUsed: attempts.length > 1,
+			};
+		}
+	}
+
+	if (sawCandidate) {
+		return { generated: null, attempts, verifications, verification: null, exhausted: true };
+	}
+	throw lastTechnicalError;
+}
+
+async function sendMessage({ user, conversationId, content, llm, retriever, verifier } = {}) {
 	const role = String(user?.role || '').toLowerCase();
 	if (!CHAT_ROLES.includes(role)) {
 		throw new AppError('Your role does not have access to the AI assistant.', 403, 'FORBIDDEN');
@@ -141,14 +230,106 @@ async function sendMessage({ user, conversationId, content, llm, retriever } = {
 			prompt += `\n\nAdditional instruction: ${safety.notice}`;
 		}
 
-		const generated = await provider.generateContent({
-			contents: [{ role: 'user', parts: [{ text: prompt }] }],
+		const pipeline = await runGenerationPipeline({
+			provider,
+			prompt,
+			question: text,
+			chunks,
+			role,
+			verifier,
+			maxFallbacks: env.AI_QUALITY_MAX_FALLBACKS,
 		});
 
+		// Every candidate failed evidence verification: persist a safe
+		// abstention instead of returning an unverified answer.
+		if (pipeline.exhausted) {
+			const abstainMessage = await repository.createMessage({
+				conversation_id: conversation.id,
+				role: 'assistant',
+				content: SAFE_ABSTENTION,
+				model: null,
+			});
+			await repository.touchConversation(conversation.id);
+			await usageService.logUsage({
+				user_id: user.id,
+				conversation_id: conversation.id,
+				message_id: abstainMessage.id,
+				model: null,
+				latency_ms: Date.now() - startedAt,
+				status: 'abstained',
+				error_code: 'AI_VERIFICATION_FAILED',
+			});
+			for (const verification of pipeline.verifications) {
+				await usageService.logUsage({
+					user_id: user.id,
+					conversation_id: conversation.id,
+					model: verification.model || null,
+					...usageService.extractTokenUsage(verification.usage),
+					latency_ms: Date.now() - startedAt,
+					status: verification.verdict === 'pass' ? 'success' : 'error',
+					error_code: `AI_VERIFICATION_${String(verification.verdict || 'fail').toUpperCase()}`,
+				});
+			}
+			return {
+				conversationId: conversation.id,
+				userMessageId: userMessage.id,
+				assistantMessage: {
+					id: abstainMessage.id,
+					role: 'assistant',
+					content: SAFE_ABSTENTION,
+					model: null,
+					citations: [],
+					sources: [],
+					safetyNotice: Boolean(safety.notice),
+					verificationStatus: 'failed',
+					fallbackUsed: pipeline.attempts.length > 1,
+					generationAttempts: pipeline.attempts.length,
+					createdAt: abstainMessage.created_at,
+				},
+				sources: [],
+				usage: {
+					model: null,
+					latencyMs: Date.now() - startedAt,
+					retrievedChunks: chunks.length,
+					verificationStatus: 'failed',
+					fallbackUsed: pipeline.attempts.length > 1,
+					generationAttempts: pipeline.attempts.length,
+				},
+			};
+		}
+
+		const generated = pipeline.generated;
 		const citations = chunks.map(toCitation);
 		const sources = buildSourcesFooter(chunks)
 			? JSON.parse(buildSourcesFooter(chunks))
 			: [];
+
+		// Audit every generation attempt that was not accepted, plus each
+		// verification call, so fallback activity is visible in ai_usage_logs.
+		for (const attempt of pipeline.attempts) {
+			if (attempt.outcome === 'accepted') continue;
+			await usageService.logUsage({
+				user_id: user.id,
+				conversation_id: conversation.id,
+				model: attempt.model || null,
+				...usageService.extractTokenUsage(attempt.usage),
+				latency_ms: Date.now() - startedAt,
+				status: 'error',
+				error_code: attempt.outcome === 'technical_error' ? attempt.code : `AI_VERIFICATION_${String(attempt.outcome || 'fail').toUpperCase()}`,
+			});
+		}
+		for (const verification of pipeline.verifications) {
+			if (verification.verdict === 'pass') continue;
+			await usageService.logUsage({
+				user_id: user.id,
+				conversation_id: conversation.id,
+				model: verification.model || null,
+				...usageService.extractTokenUsage(verification.usage),
+				latency_ms: Date.now() - startedAt,
+				status: 'error',
+				error_code: `AI_VERIFICATION_${String(verification.verdict || 'fail').toUpperCase()}`,
+			});
+		}
 
 		const tokenUsage = usageService.extractTokenUsage(generated.usage);
 		const assistantMessage = await sequelize.transaction(async (transaction) => {
@@ -186,6 +367,10 @@ async function sendMessage({ user, conversationId, content, llm, retriever } = {
 				citations,
 				sources,
 				safetyNotice: Boolean(safety.notice),
+				verificationStatus: pipeline.verification ? pipeline.verification.verdict : 'skipped',
+				verificationModel: pipeline.verification?.model || null,
+				fallbackUsed: Boolean(pipeline.fallbackUsed),
+				generationAttempts: pipeline.attempts.length,
 				createdAt: assistantMessage.created_at,
 			},
 			sources,
@@ -194,6 +379,9 @@ async function sendMessage({ user, conversationId, content, llm, retriever } = {
 				...tokenUsage,
 				latencyMs: Date.now() - startedAt,
 				retrievedChunks: chunks.length,
+				verificationStatus: pipeline.verification ? pipeline.verification.verdict : 'skipped',
+				fallbackUsed: Boolean(pipeline.fallbackUsed),
+				generationAttempts: pipeline.attempts.length,
 			},
 		};
 	} catch (error) {
@@ -213,4 +401,5 @@ module.exports = {
 	sendMessage,
 	toCitation,
 	dedupeChunks,
+	SAFE_ABSTENTION,
 };
