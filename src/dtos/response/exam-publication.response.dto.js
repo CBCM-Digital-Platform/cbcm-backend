@@ -7,6 +7,7 @@ function toExamPublicationResponse(exam) {
 		cycleId: value.cycle_id,
 		thematicAreaId: value.thematic_area_id,
 		version: value.version,
+		durationMinutes: value.duration_minutes ?? null,
 		isPublished: Boolean(value.is_published),
 		isAuthorized: Boolean(value.is_authorized),
 	};

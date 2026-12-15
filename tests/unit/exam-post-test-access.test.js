@@ -27,6 +27,7 @@ function setup({
 	confirmation = { status: 'completed' },
 	menteeAssignment = { id: 90 },
 	mentorAssignment = { id: 80 },
+	postTestResults = [],
 } = {}) {
 	const originals = {
 		userFindByPk: models.User.findByPk,
@@ -42,9 +43,10 @@ function setup({
 		findSubmission: repository.findSubmission,
 		findQuestionSetForPublication: repository.findQuestionSetForPublication,
 		findPostTestAccessGrant: repository.findPostTestAccessGrant,
+		findMenteeSubmissionResults: repository.findMenteeSubmissionResults,
 		createPostTestAccessGrant: repository.createPostTestAccessGrant,
 	};
-	const captured = { menteeScope: null, mentorScope: null, createGrant: null, progressCalls: [] };
+	const captured = { menteeScope: null, mentorScope: null, createGrant: null, progressCalls: [], postTestResultQuery: null };
 	models.User.findByPk = async () => mentee;
 	models.CycleFacility.findOne = async () => ({ id: 1 });
 	models.CycleThematicArea.findOne = async () => ({ id: 1 });
@@ -61,6 +63,10 @@ function setup({
 	repository.findSubmission = async () => preTest;
 	repository.findQuestionSetForPublication = async () => postTestSet;
 	repository.findPostTestAccessGrant = async () => grant;
+	repository.findMenteeSubmissionResults = async (query) => {
+		captured.postTestResultQuery = query;
+		return postTestResults;
+	};
 	repository.createPostTestAccessGrant = async (data, transaction) => {
 		captured.createGrant = { data, transaction };
 		return { ...data };
@@ -81,6 +87,7 @@ function setup({
 			repository.findSubmission = originals.findSubmission;
 			repository.findQuestionSetForPublication = originals.findQuestionSetForPublication;
 			repository.findPostTestAccessGrant = originals.findPostTestAccessGrant;
+			repository.findMenteeSubmissionResults = originals.findMenteeSubmissionResults;
 			repository.createPostTestAccessGrant = originals.createPostTestAccessGrant;
 		},
 	};
@@ -91,6 +98,9 @@ test('mentor can inspect only scoped module completion and POST_TEST readiness',
 	try {
 		const result = await service.getPostTestAccessStatus({ examId: 12, menteeId: 7, actor: mentor });
 		assert.equal(result.eligibleToGrant, true);
+		assert.equal(result.preTestSubmitted, true);
+		assert.equal(result.postTestSubmitted, false);
+		assert.equal(result.postTestScore, null);
 		assert.equal(result.requiredModules.complete, true);
 		assert.equal(result.requiredModules.modules[0].confirmed, true);
 		assert.equal(result.requiredModules.modules[0].completionPercentage, 100);
@@ -114,6 +124,9 @@ test('mentor can inspect only scoped module completion and POST_TEST readiness',
 		assert.equal(Object.hasOwn(result, 'answerKey'), false);
 
 		const response = toPostTestAccessStatus(result);
+		assert.equal(response.preTestSubmitted, true);
+		assert.equal(response.postTestSubmitted, false);
+		assert.equal(response.postTestScore, null);
 		assert.deepEqual(response.requiredModules.modules[0].resources, [{
 			resourceId: 201,
 			title: 'Required learning resource',
@@ -122,6 +135,42 @@ test('mentor can inspect only scoped module completion and POST_TEST readiness',
 		assert.equal(Object.hasOwn(response, 'questions'), false);
 		assert.equal(Object.hasOwn(response, 'answerKey'), false);
 	} finally { state.restore(); }
+});
+
+test('reports only a finalized POST_TEST result and preserves PRE_TEST status', async () => {
+	const state = setup({
+		postTestResults: [
+			{ stage: 'PRE_TEST', earned_marks: 7, total_marks: 10, percentage: 70 },
+			{ stage: 'POST_TEST', earned_marks: 18, total_marks: 20, percentage: 90 },
+		],
+	});
+	try {
+		const result = await service.getPostTestAccessStatus({ examId: 12, menteeId: 7, actor: mentor });
+		assert.equal(result.preTestSubmitted, true);
+		assert.equal(result.postTestSubmitted, true);
+		assert.deepEqual(result.postTestScore, { earnedMarks: 18, totalMarks: 20, percentage: 90 });
+		assert.deepEqual(state.captured.postTestResultQuery, { examId: 12, menteeId: 7 });
+
+		const response = toPostTestAccessStatus(result);
+		assert.deepEqual(response.postTestScore, { earnedMarks: 18, totalMarks: 20, percentage: 90 });
+	} finally { state.restore(); }
+});
+
+test('assigned mentor can retrieve POST_TEST access status and unassigned mentor cannot', async () => {
+	const assigned = setup();
+	try {
+		const result = await service.getPostTestAccessStatus({ examId: 12, menteeId: 7, actor: mentor });
+		assert.equal(result.menteeId, 7);
+	} finally { assigned.restore(); }
+
+	const unassigned = setup({ mentorAssignment: null });
+	try {
+		await assert.rejects(
+			() => service.getPostTestAccessStatus({ examId: 12, menteeId: 7, actor: mentor }),
+			{ code: 'EXAM_ACCESS_DENIED', statusCode: 403 },
+		);
+		assert.equal(unassigned.captured.postTestResultQuery, null);
+	} finally { unassigned.restore(); }
 });
 
 test('only the assigned mentor can grant after PRE_TEST, confirmed module completion, and admin publication', async () => {

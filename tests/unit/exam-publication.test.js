@@ -20,7 +20,7 @@ function setup(exam = {
 	};
 	let update;
 	repository.findExamById = async () => exam;
-	repository.findQuestionSetForPublication = async ({ stage }) => ({ id: 3, stage, version: 2, is_published: false, is_authorized: false });
+	repository.findQuestionSetForPublication = async ({ stage }) => ({ id: 3, stage, version: 2, duration_minutes: 45, is_published: false, is_authorized: false });
 	repository.updateQuestionSetStatus = async (_id, values) => { update = values; return [1]; };
 	return { originals, getUpdate: () => update };
 }

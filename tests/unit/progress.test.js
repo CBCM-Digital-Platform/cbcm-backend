@@ -263,3 +263,109 @@ test('mentee progress trends returns empty when no snapshots exist', async () =>
 test('competency rates endpoint is blocked - no competency level definitions exist', () => {
 	assert.strictEqual(true, true, 'Competency rates cannot be implemented because competency_level is always null in snapshots and no competency thresholds are defined in the business rules.');
 });
+
+function setupCompetencyBreakdown({ target, snapshots = [] }) {
+	const originalFindByPk = models.User.findByPk;
+	const originalFindMenteeProgressHistory = repository.findMenteeProgressHistory;
+	const state = { userLookupCount: 0, historyMenteeId: null };
+	models.User.findByPk = async (id) => {
+		state.userLookupCount += 1;
+		return Number(id) === Number(target.id) ? target : null;
+	};
+	repository.findMenteeProgressHistory = async (menteeId) => {
+		state.historyMenteeId = menteeId;
+		return snapshots;
+	};
+	return {
+		state,
+		restore() {
+			models.User.findByPk = originalFindByPk;
+			repository.findMenteeProgressHistory = originalFindMenteeProgressHistory;
+		},
+	};
+}
+
+test('mentee can retrieve their own competency progress', async () => {
+	const state = setupCompetencyBreakdown({
+		target: { id: 7, role: 'mentee', facility_id: 5 },
+		snapshots: [{ mentee_id: 7, thematic_area_id: 2, score: 82, competency_level: 'proficient', recorded_at: new Date('2026-12-01') }],
+	});
+	try {
+		const result = await service.getMenteeCompetencyBreakdown(7, { id: 7, role: 'mentee' });
+		assert.equal(result.mentee_id, 7);
+		assert.equal(result.latest_competencies[0].score, 82);
+		assert.equal(state.state.historyMenteeId, 7);
+	} finally { state.restore(); }
+});
+
+test('mentee cannot retrieve another mentee competency progress', async () => {
+	const state = setupCompetencyBreakdown({ target: { id: 8, role: 'mentee', facility_id: 5 } });
+	try {
+		await assert.rejects(
+			() => service.getMenteeCompetencyBreakdown(8, { id: 7, role: 'mentee' }),
+			{ statusCode: 403, code: 'FORBIDDEN' },
+		);
+		assert.equal(state.state.userLookupCount, 0);
+	} finally { state.restore(); }
+});
+
+test('Facility Admin can retrieve a mentee in their facility', async () => {
+	const state = setupCompetencyBreakdown({ target: { id: 8, role: 'mentee', facility_id: 5 } });
+	try {
+		const result = await service.getMenteeCompetencyBreakdown(8, { id: 20, role: 'facility_admin', facility_id: 5 });
+		assert.equal(result.mentee_id, 8);
+		assert.equal(state.state.historyMenteeId, 8);
+	} finally { state.restore(); }
+});
+
+test('Facility Admin cannot retrieve a mentee from another facility', async () => {
+	const state = setupCompetencyBreakdown({ target: { id: 8, role: 'mentee', facility_id: 6 } });
+	try {
+		await assert.rejects(
+			() => service.getMenteeCompetencyBreakdown(8, { id: 20, role: 'facility_admin', facility_id: 5 }),
+			{ statusCode: 404, code: 'MENTEE_NOT_FOUND' },
+		);
+		assert.equal(state.state.historyMenteeId, null);
+	} finally { state.restore(); }
+});
+
+test('Mentor and System Admin roles cannot access competency progress', async () => {
+	const state = setupCompetencyBreakdown({ target: { id: 8, role: 'mentee', facility_id: 5 } });
+	try {
+		for (const role of ['mentor', 'admin']) {
+			await assert.rejects(
+				() => service.getMenteeCompetencyBreakdown(8, { id: 30, role }),
+				{ statusCode: 403, code: 'FORBIDDEN' },
+			);
+		}
+		assert.equal(state.state.userLookupCount, 0);
+	} finally { state.restore(); }
+});
+
+test('competency progress rejects a target account that is not a mentee', async () => {
+	const state = setupCompetencyBreakdown({ target: { id: 8, role: 'mentor', facility_id: 5 } });
+	try {
+		await assert.rejects(
+			() => service.getMenteeCompetencyBreakdown(8, { id: 20, role: 'facility_admin', facility_id: 5 }),
+			{ statusCode: 404, code: 'MENTEE_NOT_FOUND' },
+		);
+		assert.equal(state.state.historyMenteeId, null);
+	} finally { state.restore(); }
+});
+
+test('competency route role middleware allows only mentees and Facility Admins', () => {
+	const router = require('../../src/routes/progress.routes');
+	const route = router.stack.find((layer) => layer.route?.path === '/mentees/:menteeId/competencies');
+	assert.ok(route);
+	const requireAllowedRole = route.route.stack[0].handle;
+	for (const role of ['mentee', 'facility_admin']) {
+		let nextError;
+		requireAllowedRole({ user: { role } }, {}, (error) => { nextError = error; });
+		assert.equal(nextError, undefined);
+	}
+	for (const role of ['mentor', 'admin']) {
+		let nextError;
+		requireAllowedRole({ user: { role } }, {}, (error) => { nextError = error; });
+		assert.equal(nextError.code, 'FORBIDDEN');
+	}
+});

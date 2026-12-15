@@ -15,6 +15,11 @@ describe('Dedicated Exam Swagger documentation', () => {
     assert.equal(doc.info.title, 'CBCM Examination Management System API');
     assert.ok(doc.paths['/api/v1/exams/{examId}'].delete);
     assert.deepEqual(Object.keys(doc.paths).sort(), [
+      '/api/v1/exams/{examId}/attempts',
+      '/api/v1/exams/{examId}/attempts/{attemptId}',
+      '/api/v1/exams/{examId}/attempts/{attemptId}/answers/{questionId}',
+      '/api/v1/exams/{examId}/attempts/{attemptId}/status',
+      '/api/v1/exams/{examId}/attempts/{attemptId}/submit',
       '/api/v1/exams/import',
       '/api/v1/exams/questions',
       '/api/v1/exams/{examId}',
@@ -22,7 +27,9 @@ describe('Dedicated Exam Swagger documentation', () => {
       '/api/v1/exams/{examId}/mentees/{menteeId}/grant-post-test-access',
       '/api/v1/exams/{examId}/my-results',
       '/api/v1/exams/{examId}/mentees/{menteeId}/post-test-access',
+      '/api/v1/exams/{examId}/POST_TEST/review',
       '/api/v1/exams/{examId}/publish',
+      '/api/v1/exams/{examId}/question-sets/{questionSetId}/duration',
       '/api/v1/exams/{examId}/submit',
       '/api/v1/exams/{examId}/{stage}/answer-key',
     ].sort());
@@ -65,6 +72,13 @@ describe('Dedicated Exam Swagger documentation', () => {
 
     const protectedOperations = [
       [doc.paths['/api/v1/exams/questions'].get, 'GET questions'],
+      [doc.paths['/api/v1/exams/{examId}/question-sets/{questionSetId}/duration'].post, 'POST duration'],
+      [doc.paths['/api/v1/exams/{examId}/question-sets/{questionSetId}/duration'].put, 'PUT duration'],
+      [doc.paths['/api/v1/exams/{examId}/attempts'].post, 'POST start attempt'],
+      [doc.paths['/api/v1/exams/{examId}/attempts/{attemptId}'].get, 'GET attempt'],
+      [doc.paths['/api/v1/exams/{examId}/attempts/{attemptId}/answers/{questionId}'].put, 'PUT answer'],
+      [doc.paths['/api/v1/exams/{examId}/attempts/{attemptId}/status'].get, 'GET attempt status'],
+      [doc.paths['/api/v1/exams/{examId}/attempts/{attemptId}/submit'].post, 'POST attempt submit'],
       [doc.paths['/api/v1/exams/import'].post, 'POST import'],
       [doc.paths['/api/v1/exams/{examId}/{stage}/answer-key'].get, 'GET answer key'],
       [doc.paths['/api/v1/exams/{examId}/{stage}/answer-key'].put, 'PUT answer key'],
@@ -74,6 +88,7 @@ describe('Dedicated Exam Swagger documentation', () => {
       [doc.paths['/api/v1/exams/{examId}/authorize'].post, 'POST authorize'],
       [doc.paths['/api/v1/exams/{examId}/submit'].post, 'POST submit'],
       [doc.paths['/api/v1/exams/{examId}/my-results'].get, 'GET my results'],
+      [doc.paths['/api/v1/exams/{examId}/POST_TEST/review'].get, 'GET POST_TEST answer review'],
       [doc.paths['/api/v1/exams/{examId}'].delete, 'DELETE exam'],
     ];
 
@@ -82,11 +97,24 @@ describe('Dedicated Exam Swagger documentation', () => {
     }
     assert.match(doc.paths['/api/v1/exams/{examId}/{stage}/answer-key'].get.description, /Facility Admins, mentors, and mentees are denied/);
     assert.match(doc.paths['/api/v1/exams/{examId}/mentees/{menteeId}/grant-post-test-access'].post.description, /PRE_TEST.*required published modules.*published and authorized/);
+    assert.match(doc.paths['/api/v1/exams/{examId}/attempts/{attemptId}'].get.description, /Answer keys are never returned/);
+    assert.equal(
+      doc.paths['/api/v1/exams/{examId}/POST_TEST/review'].get.responses['200'].content['application/json'].schema.$ref,
+      '#/components/schemas/PostTestAnswerReviewResponse',
+    );
+    assert.match(doc.paths['/api/v1/exams/{examId}/POST_TEST/review'].get.responses['409'].description, /You have already viewed your POST_TEST answer review/);
+    assert.deepEqual(doc.paths['/api/v1/exams/{examId}/submit'].post.requestBody.content['application/json'].schema.$ref, '#/components/schemas/ExamAttemptIdRequest');
+    assert.equal(doc.components.schemas.ExamDurationRequest.properties.durationMinutes.maximum, 180);
     assert.equal(doc.paths['/api/v1/exams/{examId}/mentees/{menteeId}/grant-post-test-access'].post.requestBody, undefined);
     assert.equal(
       doc.paths['/api/v1/exams/{examId}/mentees/{menteeId}/post-test-access'].get.responses['200'].content['application/json'].schema.$ref,
       '#/components/schemas/PostTestAccessStatusResponse',
     );
+    const accessStatusProperties = doc.components.schemas.PostTestAccessStatusResponse.properties.data.properties;
+    assert.ok(accessStatusProperties.preTestSubmitted);
+    assert.ok(accessStatusProperties.accessGranted);
+    assert.ok(accessStatusProperties.postTestSubmitted);
+    assert.equal(accessStatusProperties.postTestScore.nullable, true);
     assert.equal(
       doc.paths['/api/v1/exams/{examId}/mentees/{menteeId}/grant-post-test-access'].post.responses['201'].content['application/json'].schema.$ref,
       '#/components/schemas/PostTestAccessGrantResponse',
@@ -124,6 +152,9 @@ describe('Dedicated Exam Swagger documentation', () => {
     assert.equal(mentorSummarySchema.questionSets, undefined);
     assert.equal(mentorSummarySchema.questions, undefined);
     assert.ok(swaggerSpec.paths['/api/v1/exams/{examId}/submit']);
+    assert.ok(swaggerSpec.paths['/api/v1/exams/{examId}/attempts/{attemptId}/submit']);
+    assert.ok(swaggerSpec.paths['/api/v1/exams/{examId}/attempts/{attemptId}/answers/{questionId}']);
+    assert.ok(swaggerSpec.paths['/api/v1/exams/{examId}/POST_TEST/review']);
     assert.ok(swaggerSpec.paths['/api/v1/exams/{examId}/mentees/{menteeId}/grant-post-test-access']);
     assert.ok(swaggerSpec.paths['/api/v1/exams/{examId}/mentees/{menteeId}/post-test-access']);
     assert.equal(Object.keys(swaggerSpec.paths).some((path) => path.toLowerCase().includes('quiz')), false);

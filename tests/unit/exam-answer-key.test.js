@@ -40,10 +40,14 @@ test('Answer Key is stage-specific for System Admins only', async () => {
 
 test('Answer Key update requires exactly one valid correct option per question and persists atomically', async () => {
 	const originalFind = repository.findQuestionSetForAnswerKey;
+	const originalFindById = repository.findQuestionSetById;
+	const originalCountAttempts = repository.countActiveAttemptsForQuestionSet;
 	const originalReplace = repository.replaceAnswerKeys;
 	const originalTransaction = models.sequelize.transaction;
 	let persisted;
 	repository.findQuestionSetForAnswerKey = async ({ stage }) => ({ ...stageSet(), stage });
+	repository.findQuestionSetById = async () => ({ id: 20 });
+	repository.countActiveAttemptsForQuestionSet = async () => 0;
 	repository.replaceAnswerKeys = async (_setId, rows, transaction) => { persisted = { rows, transaction }; };
 	models.sequelize.transaction = async (callback) => callback({ id: 'transaction' });
 	try {
@@ -62,8 +66,41 @@ test('Answer Key update requires exactly one valid correct option per question a
 		assert.equal(result.questions.length, 2);
 	} finally {
 		repository.findQuestionSetForAnswerKey = originalFind;
+		repository.findQuestionSetById = originalFindById;
+		repository.countActiveAttemptsForQuestionSet = originalCountAttempts;
 		repository.replaceAnswerKeys = originalReplace;
 		models.sequelize.transaction = originalTransaction;
+	}
+});
+
+test('Answer Key cannot change while an attempt is in progress', async () => {
+	const originals = {
+		findQuestionSetForAnswerKey: repository.findQuestionSetForAnswerKey,
+		findQuestionSetById: repository.findQuestionSetById,
+		countActiveAttemptsForQuestionSet: repository.countActiveAttemptsForQuestionSet,
+		replaceAnswerKeys: repository.replaceAnswerKeys,
+		transaction: models.sequelize.transaction,
+	};
+	let persisted = false;
+	repository.findQuestionSetForAnswerKey = async ({ stage }) => ({ ...stageSet(), stage });
+	repository.findQuestionSetById = async () => ({ id: 20 });
+	repository.countActiveAttemptsForQuestionSet = async () => 1;
+	repository.replaceAnswerKeys = async () => { persisted = true; };
+	models.sequelize.transaction = async (callback) => callback({ id: 'transaction' });
+	try {
+		await assert.rejects(() => service.updateAnswerKey({
+			examId: 3,
+			stage: 'POST_TEST',
+			actor: { id: 1, role: 'admin' },
+			answers: [{ questionId: 31, correctOptionId: 42 }, { questionId: 32, correctOptionId: 44 }],
+		}), { code: 'EXAM_ATTEMPTS_IN_PROGRESS', statusCode: 409 });
+		assert.equal(persisted, false);
+	} finally {
+		repository.findQuestionSetForAnswerKey = originals.findQuestionSetForAnswerKey;
+		repository.findQuestionSetById = originals.findQuestionSetById;
+		repository.countActiveAttemptsForQuestionSet = originals.countActiveAttemptsForQuestionSet;
+		repository.replaceAnswerKeys = originals.replaceAnswerKeys;
+		models.sequelize.transaction = originals.transaction;
 	}
 });
 process.env.NODE_ENV = 'test';

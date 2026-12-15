@@ -6,6 +6,7 @@ module.exports = (sequelize, DataTypes) => sequelize.define('ExamQuestionSet', {
 	total_questions: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
 	total_marks: { type: DataTypes.FLOAT, allowNull: false, defaultValue: 0 },
 	pass_percentage: { type: DataTypes.FLOAT, allowNull: true, validate: { min: 0, max: 100 } },
+	duration_minutes: { type: DataTypes.INTEGER, allowNull: true, validate: { min: 1, max: 180 } },
 	is_published: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
 	is_authorized: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
 	created_by: { type: DataTypes.INTEGER },

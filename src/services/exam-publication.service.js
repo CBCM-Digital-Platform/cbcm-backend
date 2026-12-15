@@ -12,6 +12,9 @@ async function updatePublication({ examId, stage, actor, field }) {
 
 	const questionSet = await repository.findQuestionSetForPublication({ examId, stage });
 	if (!questionSet) throw new AppError('Question set was not found for the requested stage.', 404, 'EXAM_QUESTION_SET_NOT_FOUND');
+	if (field === 'is_published' && questionSet.duration_minutes == null) {
+		throw new AppError('Configure an examination duration before publishing this question set.', 409, 'EXAM_DURATION_NOT_CONFIGURED');
+	}
 	const values = { [field]: true, updated_by: actor.id };
 	await repository.updateQuestionSetStatus(questionSet.id, values);
 	const examValue = exam?.toJSON ? exam.toJSON() : exam;

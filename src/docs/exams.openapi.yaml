@@ -15,25 +15,13 @@ paths:
   /api/v1/exams/questions:
     get:
       tags: [Exams]
-      summary: Retrieve the authenticated mentee's examination questions
-      description: Returns the latest published and authorized question set for the requested stage from the single Exam matching the cycle and thematic area. PRE_TEST requires only an active mentee assignment. POST_TEST additionally requires a PRE_TEST submission, confirmed completion of required published modules, and explicit access granted by the assigned mentor. Correct-answer information is never returned.
+      summary: Retrieve questions for the authenticated mentee's attempt
+      description: Returns only the persisted question and option order for the authenticated mentee's attempt. The attempt must belong to the mentee; correct-answer information is never returned.
       operationId: getExamQuestions
       security:
         - bearerAuth: []
       parameters:
-        - name: stage
-          in: query
-          required: true
-          schema:
-            type: string
-            enum: [PRE_TEST, POST_TEST]
-        - name: cycle_id
-          in: query
-          required: true
-          schema:
-            type: integer
-            minimum: 1
-        - name: thematic_area_id
+        - name: attempt_id
           in: query
           required: true
           schema:
@@ -45,7 +33,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/ExamQuestionsResponse'
+                $ref: '#/components/schemas/ExamAttemptResponse'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -53,7 +41,290 @@ paths:
         '403':
           $ref: '#/components/responses/Forbidden'
         '404':
-          description: No eligible examination exists for the requested scope.
+          description: Attempt was not found for the authenticated mentee.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/exams/{examId}/question-sets/{questionSetId}/duration:
+    post:
+      tags: [Exams]
+      summary: Configure a question-set duration
+      description: Super Admin only. Sets the initial duration for a PRE_TEST or POST_TEST question-set version. No default is assigned; duration must be from 1 to 180 minutes.
+      operationId: configureExamDuration
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ExamId'
+        - name: questionSetId
+          in: path
+          required: true
+          schema: { type: integer, minimum: 1 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ExamDurationRequest'
+            example: { durationMinutes: 45 }
+      responses:
+        '201':
+          description: Duration configured.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExamDurationResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Exam or question set was not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: Duration is already configured for this question set.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    put:
+      tags: [Exams]
+      summary: Update a question-set duration
+      description: Super Admin only. Updates the duration for future attempts; existing attempts retain their duration and deadline snapshots.
+      operationId: updateExamDuration
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ExamId'
+        - name: questionSetId
+          in: path
+          required: true
+          schema: { type: integer, minimum: 1 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ExamDurationRequest'
+      responses:
+        '200':
+          description: Duration updated.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExamDurationResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Exam or question set was not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/exams/{examId}/attempts:
+    post:
+      tags: [Exams]
+      summary: Start or resume an examination attempt
+      description: Authenticated mentees only. Applies existing PRE_TEST or POST_TEST eligibility rules. Repeated start requests return the active attempt. The selected published question-set version and duration are captured, and randomized orders are persisted.
+      operationId: startExamAttempt
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ExamId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ExamAttemptStartRequest'
+            example: { stage: PRE_TEST }
+      responses:
+        '201':
+          description: Attempt created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExamAttemptResponse'
+        '200':
+          description: Existing in-progress attempt returned.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExamAttemptResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: No published, authorized question set is available.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: Duration is not configured, eligibility requirements are unmet, or the stage was already submitted.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/exams/{examId}/attempts/{attemptId}:
+    get:
+      tags: [Exams]
+      summary: Retrieve or resume an attempt
+      description: Owner mentee only. Returns the attempt's exact question-set version, persisted question/option order, acknowledged answers, deadline, and remaining time. Answer keys are never returned.
+      operationId: getExamAttempt
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ExamId'
+        - name: attemptId
+          in: path
+          required: true
+          schema: { type: integer, minimum: 1 }
+      responses:
+        '200':
+          description: Attempt retrieved.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExamAttemptResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Attempt was not found for the authenticated mentee.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/exams/{examId}/attempts/{attemptId}/answers/{questionId}:
+    put:
+      tags: [Exams]
+      summary: Save an answer for an attempt
+      description: Owner mentee only. Saves one answer using optimistic concurrency. The question and selected option must belong to the attempt's exact question-set version and persisted order. Writes after the deadline or finalization are rejected.
+      operationId: saveExamAttemptAnswer
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ExamId'
+        - name: attemptId
+          in: path
+          required: true
+          schema: { type: integer, minimum: 1 }
+        - name: questionId
+          in: path
+          required: true
+          schema: { type: integer, minimum: 1 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ExamAttemptAnswerRequest'
+            example: { optionId: 1001, expectedRevision: 0 }
+      responses:
+        '200':
+          description: Answer saved.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExamAttemptAnswerResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Attempt was not found for the authenticated mentee.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: Attempt expired/finalized or the answer revision is stale.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/exams/{examId}/attempts/{attemptId}/status:
+    get:
+      tags: [Exams]
+      summary: Check attempt status and remaining time
+      description: Owner mentee only. Status and remaining time are calculated by the server. An expired attempt is finalized as part of the status check if the worker has not processed it yet.
+      operationId: getExamAttemptStatus
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ExamId'
+        - name: attemptId
+          in: path
+          required: true
+          schema: { type: integer, minimum: 1 }
+      responses:
+        '200':
+          description: Status retrieved.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExamAttemptStatusResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Attempt was not found for the authenticated mentee.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/exams/{examId}/attempts/{attemptId}/submit:
+    post:
+      tags: [Exams]
+      summary: Submit an examination attempt
+      description: Owner mentee only. Manual submission before the deadline requires all questions to have saved answers. At or after the deadline, the attempt is expiry-finalized from acknowledged answers and the manual submission is rejected.
+      operationId: submitExamAttempt
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ExamId'
+        - name: attemptId
+          in: path
+          required: true
+          schema: { type: integer, minimum: 1 }
+      responses:
+        '201':
+          description: Attempt submitted and scored.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExamAttemptFinalizationResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Attempt was not found for the authenticated mentee.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: Attempt has expired and was finalized by the server.
           content:
             application/json:
               schema:
@@ -302,8 +573,8 @@ paths:
   /api/v1/exams/{examId}/submit:
     post:
       tags: [Exams]
-      summary: Submit an examination stage
-      description: Submits the authenticated mentee's answers for PRE_TEST or POST_TEST. PRE_TEST requires no module completion or mentor approval. POST_TEST requires PRE_TEST submission, completion and confirmation of required published modules, mentor-granted access, and System Admin publication and authorization. Each stage may be submitted only once. The server calculates the score from stored question marks and answer keys; no ExamAttempt is created.
+      summary: Submit a previously started attempt
+      description: Compatibility route for submitting an existing attempt. The client must provide an attemptId; arbitrary answers are not accepted. The same deadline, ownership, completeness, and one-final-submission checks as the attempt-specific submit route apply.
       operationId: submitExam
       security:
         - bearerAuth: []
@@ -314,19 +585,15 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/ExamSubmissionRequest'
-            example:
-              stage: PRE_TEST
-              answers:
-                - { questionId: 101, optionId: 1001 }
-                - { questionId: 102, optionId: 1004 }
+              $ref: '#/components/schemas/ExamAttemptIdRequest'
+            example: { attemptId: 601 }
       responses:
         '201':
-          description: Examination stage submitted and scored.
+          description: Attempt submitted and scored.
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/ExamSubmissionResponse'
+                $ref: '#/components/schemas/ExamAttemptFinalizationResponse'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -334,13 +601,13 @@ paths:
         '403':
           $ref: '#/components/responses/Forbidden'
         '404':
-          description: Examination was not found, published, or authorized.
+          description: Attempt was not found for the authenticated mentee.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         '409':
-          description: The authenticated mentee has already submitted this stage.
+          description: Attempt has expired and was finalized by the server.
           content:
             application/json:
               schema:
@@ -368,6 +635,40 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           description: Examination or eligible assignment was not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/exams/{examId}/POST_TEST/review:
+    get:
+      tags: [Exams]
+      summary: Open the authenticated mentee's POST_TEST answer review once
+      description: Mentee only. Returns this mentee's finalized POST_TEST questions, options, submitted answers, correct answers, correctness, and aggregate result. The successful request permanently consumes the review access; concurrent or later requests are rejected. PRE_TEST reviews are never available.
+      operationId: getPostTestAnswerReview
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ExamId'
+      responses:
+        '200':
+          description: The POST_TEST review was returned and marked as viewed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PostTestAnswerReviewResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: No finalized POST_TEST submission owned by the authenticated mentee was found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: >-
+            The review was already viewed (message: "You have already viewed your POST_TEST answer review.") or the submission is not finalized.
           content:
             application/json:
               schema:
@@ -496,6 +797,7 @@ components:
                 version: { type: integer, example: 1 }
                 totalQuestions: { type: integer, example: 20 }
                 totalMarks: { type: number, example: 20 }
+                durationMinutes: { type: integer, nullable: true, minimum: 1, maximum: 180 }
                 isPublished: { type: boolean, example: false }
                 isAuthorized: { type: boolean, example: false }
                 createdAt: { type: string, format: date-time, nullable: true }
@@ -524,6 +826,7 @@ components:
             cycleId: { type: integer, example: 1 }
             thematicAreaId: { type: integer, example: 1 }
             version: { type: integer, example: 1 }
+            durationMinutes: { type: integer, nullable: true, minimum: 1, maximum: 180, example: 45 }
             totalQuestions: { type: integer, example: 20 }
             totalMarks: { type: number, example: 20 }
             questions:
@@ -552,7 +855,7 @@ components:
         success: { type: boolean, example: true }
         data:
           type: object
-          required: [examId, menteeId, facilityId, cycleId, thematicAreaId, preTestSubmitted, requiredModules, postTestPublished, postTestAuthorized, accessGranted, eligibleToGrant]
+          required: [examId, menteeId, facilityId, cycleId, thematicAreaId, preTestSubmitted, postTestSubmitted, postTestScore, requiredModules, postTestPublished, postTestAuthorized, accessGranted, eligibleToGrant]
           properties:
             examId: { type: integer, example: 12 }
             menteeId: { type: integer, example: 7 }
@@ -560,6 +863,16 @@ components:
             cycleId: { type: integer, example: 3 }
             thematicAreaId: { type: integer, example: 2 }
             preTestSubmitted: { type: boolean, example: true }
+            postTestSubmitted: { type: boolean, example: false }
+            postTestScore:
+              type: object
+              nullable: true
+              description: Finalized POST_TEST marks and percentage; null until a POST_TEST result has been finalized.
+              required: [earnedMarks, totalMarks, percentage]
+              properties:
+                earnedMarks: { type: number, example: 16 }
+                totalMarks: { type: number, example: 20 }
+                percentage: { type: number, example: 80 }
             requiredModules:
               type: object
               required: [complete, requiredModuleCount, completedRequiredModuleCount, modules]
@@ -602,37 +915,166 @@ components:
             cycleId: { type: integer, example: 3 }
             thematicAreaId: { type: integer, example: 2 }
             grantedAt: { type: string, format: date-time }
-    ExamSubmissionRequest:
+    ExamDurationRequest:
       type: object
-      required: [stage, answers]
+      required: [durationMinutes]
       properties:
-        stage:
-          type: string
-          enum: [PRE_TEST, POST_TEST]
-        answers:
-          type: array
-          minItems: 1
-          items:
-            type: object
-            required: [questionId, optionId]
-            properties:
-              questionId: { type: integer, minimum: 1, example: 101 }
-              optionId: { type: integer, minimum: 1, example: 1001 }
-    ExamSubmissionResponse:
+        durationMinutes: { type: integer, minimum: 1, maximum: 180, example: 45 }
+    ExamDurationResponse:
       type: object
       required: [success, data]
       properties:
         success: { type: boolean, example: true }
         data:
           type: object
-          required: [examId, stage, earnedMarks, totalMarks, percentage, submittedAt]
+          required: [examId, questionSetId, stage, version, durationMinutes]
           properties:
             examId: { type: integer, example: 12 }
+            questionSetId: { type: integer, example: 3 }
             stage: { type: string, enum: [PRE_TEST, POST_TEST], example: PRE_TEST }
-            earnedMarks: { type: number, example: 12 }
-            totalMarks: { type: number, example: 15 }
-            percentage: { type: number, example: 80 }
+            version: { type: integer, example: 1 }
+            durationMinutes: { type: integer, minimum: 1, maximum: 180, example: 45 }
+    ExamAttemptStartRequest:
+      type: object
+      required: [stage]
+      properties:
+        stage: { type: string, enum: [PRE_TEST, POST_TEST] }
+    ExamAttemptIdRequest:
+      type: object
+      required: [attemptId]
+      properties:
+        attemptId: { type: integer, minimum: 1, example: 601 }
+    ExamAttemptAnswerRequest:
+      type: object
+      required: [optionId, expectedRevision]
+      properties:
+        optionId: { type: integer, minimum: 1, example: 1001 }
+        expectedRevision: { type: integer, minimum: 0, example: 0 }
+    ExamAttemptAnswerResponse:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, example: true }
+        data:
+          type: object
+          required: [attemptId, questionId, optionId, revision, savedAt]
+          properties:
+            attemptId: { type: integer, example: 601 }
+            questionId: { type: integer, example: 101 }
+            optionId: { type: integer, example: 1001 }
+            revision: { type: integer, example: 1 }
+            savedAt: { type: string, format: date-time }
+    ExamAttemptResponse:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, example: true }
+        data:
+          type: object
+          required: [attempt, questions, result]
+          properties:
+            attempt:
+              type: object
+              required: [id, examId, menteeId, stage, questionSetId, questionSetVersion, status, durationMinutes, startedAt, deadlineAt, serverNow, remainingSeconds]
+              properties:
+                id: { type: integer, example: 601 }
+                examId: { type: integer, example: 12 }
+                menteeId: { type: integer, example: 7 }
+                stage: { type: string, enum: [PRE_TEST, POST_TEST] }
+                questionSetId: { type: integer, example: 3 }
+                questionSetVersion: { type: integer, example: 1 }
+                status: { type: string, enum: [IN_PROGRESS, SUBMITTED, EXPIRED] }
+                durationMinutes: { type: integer, minimum: 1, maximum: 180, example: 45 }
+                startedAt: { type: string, format: date-time }
+                deadlineAt: { type: string, format: date-time }
+                serverNow: { type: string, format: date-time }
+                remainingSeconds: { type: integer, minimum: 0, example: 2700 }
+                submittedAt: { type: string, format: date-time, nullable: true }
+                finalizedAt: { type: string, format: date-time, nullable: true }
+                timeSpentSeconds: { type: integer, minimum: 0, nullable: true }
+            questions:
+              type: array
+              items:
+                type: object
+                required: [id, text, order, marks, options]
+                properties:
+                  id: { type: integer, example: 101 }
+                  text: { type: string }
+                  order: { type: integer }
+                  marks: { type: number }
+                  answer:
+                    type: object
+                    nullable: true
+                    required: [optionId, revision]
+                    properties:
+                      optionId: { type: integer, example: 1001 }
+                      revision: { type: integer, example: 1 }
+                  options:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, label, text]
+                      properties:
+                        id: { type: integer, example: 1001 }
+                        label: { type: string, example: A }
+                        text: { type: string }
+            result:
+              type: object
+              nullable: true
+              properties:
+                earnedMarks: { type: number, example: 12 }
+                totalMarks: { type: number, example: 15 }
+                percentage: { type: number, example: 80 }
+                passed: { type: boolean, example: true }
+    ExamAttemptStatusResponse:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, example: true }
+        data:
+          type: object
+          required: [attempt, result]
+          properties:
+            attempt:
+              type: object
+              required: [id, status, deadlineAt, remainingSeconds]
+              properties:
+                id: { type: integer, example: 601 }
+                status: { type: string, enum: [IN_PROGRESS, SUBMITTED, EXPIRED] }
+                deadlineAt: { type: string, format: date-time }
+                remainingSeconds: { type: integer, minimum: 0, example: 2700 }
+                submittedAt: { type: string, format: date-time, nullable: true }
+                timeSpentSeconds: { type: integer, minimum: 0, nullable: true }
+            result:
+              type: object
+              nullable: true
+              properties:
+                earnedMarks: { type: number, example: 12 }
+                totalMarks: { type: number, example: 15 }
+                percentage: { type: number, example: 80 }
+                passed: { type: boolean, example: true }
+    ExamAttemptFinalizationResponse:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, example: true }
+        data:
+          type: object
+          required: [attemptId, status, submittedAt, finalizedAt, timeSpentSeconds, result]
+          properties:
+            attemptId: { type: integer, example: 601 }
+            status: { type: string, enum: [SUBMITTED, EXPIRED] }
             submittedAt: { type: string, format: date-time }
+            finalizedAt: { type: string, format: date-time }
+            timeSpentSeconds: { type: integer, minimum: 0, example: 1523 }
+            result:
+              type: object
+              nullable: true
+              properties:
+                earnedMarks: { type: number, example: 12 }
+                totalMarks: { type: number, example: 15 }
+                percentage: { type: number, example: 80 }
+                passed: { type: boolean, example: true }
     MyExamResultsResponse:
       type: object
       required: [success, data]
@@ -654,6 +1096,62 @@ components:
                   totalMarks: { type: number, example: 15 }
                   percentage: { type: number, example: 80 }
                   submittedAt: { type: string, format: date-time }
+    PostTestAnswerReviewResponse:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, example: true }
+        data:
+          type: object
+          required: [examId, submissionId, stage, result, questions]
+          properties:
+            examId: { type: integer, example: 12 }
+            submissionId: { type: integer, example: 81 }
+            stage: { type: string, enum: [POST_TEST], example: POST_TEST }
+            result:
+              type: object
+              required: [earnedMarks, totalMarks, percentage, passed]
+              properties:
+                earnedMarks: { type: number, example: 16 }
+                totalMarks: { type: number, example: 20 }
+                percentage: { type: number, example: 80 }
+                passed: { type: boolean, example: true }
+            questions:
+              type: array
+              items:
+                type: object
+                required: [questionId, text, order, marks, options, selectedAnswer, correctAnswer, isCorrect, status]
+                properties:
+                  questionId: { type: integer, example: 101 }
+                  text: { type: string, example: Which method is long-acting? }
+                  order: { type: integer, example: 1 }
+                  marks: { type: number, example: 1 }
+                  options:
+                    type: array
+                    items:
+                      type: object
+                      required: [optionId, label, text]
+                      properties:
+                        optionId: { type: integer, example: 1001 }
+                        label: { type: string, enum: [A, B, C, D], example: A }
+                        text: { type: string, example: Implant }
+                  selectedAnswer:
+                    type: object
+                    nullable: true
+                    required: [optionId, label, text]
+                    properties:
+                      optionId: { type: integer, example: 1001 }
+                      label: { type: string, enum: [A, B, C, D], example: A }
+                      text: { type: string, example: Implant }
+                  correctAnswer:
+                    type: object
+                    required: [optionId, label, text]
+                    properties:
+                      optionId: { type: integer, example: 1002 }
+                      label: { type: string, enum: [A, B, C, D], example: B }
+                      text: { type: string, example: Intrauterine device }
+                  isCorrect: { type: boolean, nullable: true, example: false }
+                  status: { type: string, enum: [CORRECT, INCORRECT, UNANSWERED], example: INCORRECT }
     ErrorResponse:
       type: object
       properties:

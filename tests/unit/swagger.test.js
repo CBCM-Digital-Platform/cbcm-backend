@@ -124,6 +124,9 @@ describe('Swagger / OpenAPI Configuration Validation', () => {
 
 	it('documents mentor-to-mentee module access and progress endpoints', () => {
 		const { swaggerSpec } = require('../../src/config/swagger');
+		const competencyOperation = swaggerSpec.paths['/api/v1/progress/mentees/{menteeId}/competencies'].get;
+		assert.match(competencyOperation.description, /Only mentees.*Facility Admins/);
+		assert.match(competencyOperation.description, /Mentors and System Admins are denied/);
 		assert.ok(swaggerSpec.paths['/api/v1/learning/modules/{moduleId}/mentees/{menteeId}/access']);
 		assert.ok(swaggerSpec.paths['/api/v1/learning/modules/{moduleId}/mentees/{menteeId}/access'].post);
 		assert.ok(swaggerSpec.paths['/api/v1/learning/modules/{moduleId}/mentees/{menteeId}/access'].delete);

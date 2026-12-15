@@ -6255,7 +6255,7 @@ paths:
   /api/v1/progress/mentees/{menteeId}/competencies:
     get:
       summary: Get a mentee's competency breakdown
-      description: Returns the latest competency scores by thematic area for a specific mentee. Mentees can view their own breakdown; Facility Admins can view breakdown within their facility.
+      description: Only mentees (their own breakdown) and Facility Admins (mentees in their facility) may access this endpoint. Mentors and System Admins are denied; the target account must be a mentee.
       tags:
         - Progress
       security:
@@ -6293,7 +6293,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         '404':
-          description: Mentee not found
+          description: Target is not a mentee, does not exist, or is outside the Facility Admin's facility.
           content:
             application/json:
               schema:
