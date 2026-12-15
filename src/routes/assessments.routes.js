@@ -534,7 +534,7 @@ router.post('/:id/practical-result', setPracticalResultValidation, validateReque
  * /api/v1/assessments/{id}/practical-checklist:
  *   get:
  *     summary: Get applicable practical checklists
- *     description: Returns the published practical checklist templates applicable to the assessment's thematic area (latest version per module + procedure). Optionally filter by procedure name or module_id. Each checklist includes its module_id. Assigned mentors, facility admins in scope, and system admins may view.
+ *     description: Returns the published practical checklist templates applicable to the assessment's thematic area (latest version per module + procedure). Optionally filter by procedure name or module_id. Each checklist includes its module_id and items. The response also exposes rating_options — the five mentor ratings (EXCELLENT=5, VERY_GOOD=4, GOOD=3, SATISFACTORY=2, POOR=1) that must be submitted per item. Assigned mentors, facility admins in scope, and system admins may view.
  *     tags: [Assessments]
  *     security:
  *       - bearerAuth: []
@@ -566,7 +566,7 @@ router.get('/:id/practical-checklist', practicalChecklistQueryValidation, valida
  * /api/v1/assessments/{id}/practical-evaluation:
  *   post:
  *     summary: Submit practical checklist evaluation
- *     description: The assigned mentor evaluates the mentee against a published practical checklist for the assessment's thematic area. When the checklist is scoped to a learning module, module_id is required and must match the checklist's module; the mentee must also hold an active learning-module assignment for that module in the assessment's cycle and the mentor must have module access. Module-less legacy checklists reject an explicit module_id and skip module authorization. Each evaluation is stored as an independent per-module practical result (assessment_practical_results) keyed by module and procedure, so evaluating one module never overwrites another module's result; the assessment-level practical_* fields mirror the most recent evaluation for backward compatibility. Responses are stored per checklist item, scoped to the evaluated module/procedure. Set submit=true to finalize the evaluation; all required items must then have a response. An optional overall practical_score (1-5) records the mentor's rating and is evaluated against the active passing rule's practical threshold. Saving with submit=false stores a draft result that can be updated without losing prior responses.
+ *     description: The assigned mentor evaluates the mentee against a published practical checklist for the assessment's thematic area. When the checklist is scoped to a learning module, module_id is required and must match the checklist's module; the mentee must also hold an active learning-module assignment for that module in the assessment's cycle and the mentor must have module access. Module-less legacy checklists reject an explicit module_id and skip module authorization. Item ratings use the five-value scale EXCELLENT/VERY_GOOD/GOOD/SATISFACTORY/POOR which the backend maps to 5/4/3/2/1 points — clients never submit official scores or percentages (a client-supplied score is ignored when a rating is present). For module-scoped checklists, submitting requires a rating on every required item. Each evaluation is stored as an independent per-module practical result (assessment_practical_results) keyed by module and procedure with total_earned_points, maximum_possible_points and practical_percentage, plus per-item rows in assessment_practical_item_results that snapshot the checklist version; evaluating one module never overwrites another module's result. The assessment-level practical_* fields mirror the most recent evaluation for backward compatibility. Set submit=true to finalize the evaluation; all required items must then have a response. An optional overall practical_score (1-5) records the mentor's rating and is evaluated against the active passing rule's practical threshold. Saving with submit=false stores a draft result that can be updated until submitted; a draft save cannot overwrite a submitted evaluation.
  *     tags: [Assessments]
  *     security:
  *       - bearerAuth: []
@@ -590,11 +590,32 @@ router.get('/:id/practical-checklist', practicalChecklistQueryValidation, valida
  *                 description: Required when the checklist is module-scoped; must equal the checklist module_id. The mentee's active module assignment and the mentor's module access are verified server-side.
  *               responses:
  *                 type: array
+ *                 description: Item responses (alias items accepts the same shape)
  *                 items:
  *                   type: object
- *                   required: [checklist_item_id, status]
+ *                   required: [checklist_item_id]
  *                   properties:
  *                     checklist_item_id: { type: integer }
+ *                     rating:
+ *                       type: string
+ *                       enum: [EXCELLENT, VERY_GOOD, GOOD, SATISFACTORY, POOR]
+ *                       description: Backend maps to 5/4/3/2/1 points; required for every required item on module-scoped submit
+ *                     status:
+ *                       type: string
+ *                       enum: [performed_correctly, needs_improvement, not_observed, not_applicable]
+ *                     score: { type: integer, minimum: 0, maximum: 4, description: Legacy score; ignored when rating is present }
+ *                     comment: { type: string }
+ *                     not_applicable_reason: { type: string }
+ *               items:
+ *                 type: array
+ *                 description: Alias for responses
+ *                 items:
+ *                   type: object
+ *                   properties:
+ *                     checklist_item_id: { type: integer }
+ *                     rating:
+ *                       type: string
+ *                       enum: [EXCELLENT, VERY_GOOD, GOOD, SATISFACTORY, POOR]
  *                     status:
  *                       type: string
  *                       enum: [performed_correctly, needs_improvement, not_observed, not_applicable]
@@ -659,7 +680,7 @@ router.delete('/:id/practical-results/:resultId', practicalResultIdValidation, v
  * /api/v1/assessments/{id}/certificate-eligibility:
  *   get:
  *     summary: Get certificate eligibility
- *     description: Returns pre-test, post-test, and practical results compared against the applicable active passing rule configured by the Super Admin (pre_test_threshold, post_test_threshold, practical_threshold), plus prerequisite and finalized/reviewed lifecycle requirements. Pre-test is diagnostic/informational only (components.pre_test.informational=true, required_for_certificate=false) and never blocks eligibility; only the post-test score and the practical score are mandatory certificate requirements. When the mentee has active learning-module assignments in the assessment's thematic area, components.practical.status is derived from the per-module practical results stored in assessment_practical_results — every assigned module must have a submitted passing result, and components.practical.modules lists each module's pending/passed/failed status with a per-procedure breakdown — a module passes only when every published checklist procedure has a submitted passing result. Without module assignments, the legacy single assessment-level practical result applies. Exam POST_TEST results are synchronized to the assessment score fields. If no applicable active passing rule exists, a 422 NO_ACTIVE_PASSING_RULE error is returned instead of falling back to hardcoded thresholds. Mentors may view their mentees' assessments, mentees their own, Facility Admins assessments in their facility, and System Admins within their permitted scope.
+ *     description: Returns pre-test, post-test, and practical results compared against the applicable active passing rule configured by the Super Admin (pre_test_threshold, post_test_threshold, practical_threshold), plus prerequisite and finalized/reviewed lifecycle requirements. Pre-test is diagnostic/informational only (components.pre_test.informational=true, required_for_certificate=false) and never blocks eligibility; only the post-test score and the practical score are mandatory certificate requirements. When the mentee has active learning-module assignments in the assessment's thematic area, components.practical.status is derived from per-module practical percentages stored in assessment_practical_results — each module's percentage is its pooled earned/max item points, the thematic-area practical_percentage is the equal-weighted mean of module percentages (aggregation_method=EQUAL_MODULE_WEIGHTING), and PASS/FAIL compares that percentage against practical_threshold * 20 percent. The official percentage and status stay pending until every required module has all its published procedures submitted; components.practical exposes required/completed/pending module counts and per-module percentage, points, and status. Without module assignments, the legacy single assessment-level practical result applies. Exam POST_TEST results are synchronized to the assessment score fields. If no applicable active passing rule exists, a 422 NO_ACTIVE_PASSING_RULE error is returned instead of falling back to hardcoded thresholds. Mentors may view their mentees' assessments, mentees their own, Facility Admins assessments in their facility, and System Admins within their permitted scope.
  *     tags: [Assessments]
  *     security:
  *       - bearerAuth: []

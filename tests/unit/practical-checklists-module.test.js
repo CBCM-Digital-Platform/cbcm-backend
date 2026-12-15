@@ -172,10 +172,17 @@ function stubPracticalEvaluation({ checklist, moduleGrant = { id: 1 }, mentorAcc
 		stub(models.AssessmentPracticalResult, {
 			findOne: async () => null,
 			create: async (data) => {
-				const row = { id: 100 + createdResults.length, ...data };
+				const row = {
+					id: 100 + createdResults.length, ...data,
+					update: async function (updateData) { Object.assign(this, updateData); return this; },
+				};
 				createdResults.push(row);
 				return row;
 			},
+		}),
+		stub(models.AssessmentPracticalItemResult, {
+			destroy: async () => 0,
+			bulkCreate: async () => [],
 		}),
 		stub(learningRepository, {
 			hasActiveModuleAssignment: async () => moduleGrant,
@@ -350,11 +357,18 @@ test('evaluations for different modules create independent practical results', a
 		stub(models.AssessmentPracticalResult, {
 			findOne: async ({ where }) => resultsByScope.get(`${where.module_id}::${where.procedure}`) || null,
 			create: async (data) => {
-				const row = { id: 100 + createdResults.length, ...data };
+				const row = {
+					id: 100 + createdResults.length, ...data,
+					update: async function (updateData) { Object.assign(this, updateData); return this; },
+				};
 				createdResults.push(row);
 				resultsByScope.set(`${data.module_id}::${data.procedure}`, row);
 				return row;
 			},
+		}),
+		stub(models.AssessmentPracticalItemResult, {
+			destroy: async () => 0,
+			bulkCreate: async () => [],
 		}),
 		stub(learningRepository, {
 			hasActiveModuleAssignment: async () => ({ id: 1 }),
@@ -370,12 +384,12 @@ test('evaluations for different modules create independent practical results', a
 	try {
 		await assessmentsService.submitPracticalEvaluation(
 			1,
-			{ checklist_id: 5, module_id: 7, submit: true, practical_score: 4, responses: [{ checklist_item_id: 11, status: 'performed_correctly', score: 4 }] },
+			{ checklist_id: 5, module_id: 7, submit: true, practical_score: 4, responses: [{ checklist_item_id: 11, rating: 'VERY_GOOD' }] },
 			mentor
 		);
 		await assessmentsService.submitPracticalEvaluation(
 			1,
-			{ checklist_id: 6, module_id: 8, submit: true, practical_score: 2, responses: [{ checklist_item_id: 21, status: 'needs_improvement', score: 2 }] },
+			{ checklist_id: 6, module_id: 8, submit: true, practical_score: 2, responses: [{ checklist_item_id: 21, rating: 'SATISFACTORY' }] },
 			mentor
 		);
 		assert.strictEqual(createdResults.length, 2);
@@ -389,7 +403,7 @@ test('evaluations for different modules create independent practical results', a
 	}
 });
 
-function stubEligibility({ progressModules = [], modules = [], checklists = [], resultRows = [], assessmentOverrides = {} }) {
+function stubEligibility({ progressModules = [], modules = [], checklists = [], resultRows = [], assessmentOverrides = {}, practicalThreshold = 3 }) {
 	const assessment = {
 		id: 1, mentee_id: 20, mentor_id: 10, status: 'finalized', facility_id: 1,
 		cycle_id: 1, thematic_area_id: 1, prerequisites_met: true,
@@ -403,7 +417,7 @@ function stubEligibility({ progressModules = [], modules = [], checklists = [], 
 		stub(models.AssessmentPracticalResult, { findAll: async () => resultRows }),
 		stub(passingRulesService, {
 			getActivePassingRule: async () => ({
-				pre_test_threshold: 50, post_test_threshold: 70, practical_threshold: 3,
+				pre_test_threshold: 50, post_test_threshold: 70, practical_threshold: practicalThreshold,
 			}),
 		}),
 	];
@@ -561,6 +575,7 @@ test('re-evaluating the same module updates the existing result', async () => {
 		}),
 		stub(models.PracticalChecklistItem, { findAll: async () => [{ id: 11 }] }),
 		stub(models.AssessmentChecklistItem, { destroy: async () => 0, create: async () => ({}) }),
+		stub(models.AssessmentPracticalItemResult, { destroy: async () => 0, bulkCreate: async () => [] }),
 		stub(models.Assessment, { update: async () => [1] }),
 		stub(models.AssessmentPracticalResult, {
 			findOne: async () => existing,
@@ -580,7 +595,7 @@ test('re-evaluating the same module updates the existing result', async () => {
 	try {
 		await assessmentsService.submitPracticalEvaluation(
 			1,
-			{ checklist_id: 5, module_id: 7, submit: true, practical_score: 5, responses: [{ checklist_item_id: 11, status: 'performed_correctly', score: 4 }] },
+			{ checklist_id: 5, module_id: 7, submit: true, practical_score: 5, responses: [{ checklist_item_id: 11, rating: 'EXCELLENT' }] },
 			mentor
 		);
 		assert.strictEqual(existing.practical_score, 5);
@@ -612,10 +627,12 @@ test('concurrent evaluation resolves to the existing result row', async () => {
 		}),
 		stub(models.PracticalChecklistItem, { findAll: async () => [{ id: 11 }] }),
 		stub(models.AssessmentChecklistItem, { destroy: async () => 0, create: async () => ({}) }),
+		stub(models.AssessmentPracticalItemResult, { destroy: async () => 0, bulkCreate: async () => [] }),
 		stub(models.Assessment, { update: async () => [1] }),
 		stub(models.AssessmentPracticalResult, {
-			// First lookup misses (concurrent insert wins), second finds it.
-			findOne: async () => (++findCalls === 1 ? null : existing),
+			// The submitted-result guard and the first upsert lookup miss
+			// (concurrent insert wins); the retry finds the existing row.
+			findOne: async () => (++findCalls <= 2 ? null : existing),
 			create: async () => {
 				createCalls += 1;
 				const error = new Error('duplicate key value violates unique constraint');
@@ -637,11 +654,13 @@ test('concurrent evaluation resolves to the existing result row', async () => {
 	try {
 		const result = await assessmentsService.submitPracticalEvaluation(
 			1,
-			{ checklist_id: 5, module_id: 7, submit: true, practical_score: 5, responses: [{ checklist_item_id: 11, status: 'performed_correctly', score: 4 }] },
+			{ checklist_id: 5, module_id: 7, submit: true, practical_score: 5, responses: [{ checklist_item_id: 11, rating: 'EXCELLENT' }] },
 			mentor
 		);
 		assert.strictEqual(createCalls, 1);
-		assert.strictEqual(findCalls, 2);
+		// findOne is called once for the submitted-result guard, then twice
+		// inside the upsert retry (miss, then hit after the unique conflict).
+		assert.strictEqual(findCalls, 3);
 		assert.strictEqual(existing.practical_score, 5);
 		assert.strictEqual(result.practical_evaluation.result_id, 77);
 	} finally {
@@ -780,6 +799,7 @@ test('delete practical result removes the row and its scoped item responses', as
 		stub(models.PracticalChecklist, { findAll: async () => [{ id: 5 }] }),
 		stub(models.PracticalChecklistItem, { findAll: async () => [{ id: 11 }] }),
 		stub(models.AssessmentChecklistItem, { destroy: async () => { itemRowsDestroyed += 1; return 1; } }),
+		stub(models.AssessmentPracticalItemResult, { destroy: async () => 0 }),
 		stub(models.sequelize, { transaction: async (callback) => callback({}) }),
 	];
 	try {
@@ -815,6 +835,7 @@ test('delete assessment removes a draft and its child records', async () => {
 			findById: async () => assessment,
 			destroy: track('assessment'),
 		}),
+		stub(models.AssessmentPracticalItemResult, { destroy: track('practicalItemResults') }),
 		stub(models.AssessmentPracticalResult, { destroy: track('practicalResults') }),
 		stub(models.AssessmentChecklistItem, { destroy: track('checklistItems') }),
 		stub(models.AssessmentCriteriaScore, { destroy: track('criteriaScores') }),
@@ -825,7 +846,7 @@ test('delete assessment removes a draft and its child records', async () => {
 		const result = await assessmentsService.deleteAssessment(1, mentor);
 		assert.strictEqual(result.deleted, true);
 		assert.deepEqual(destroyed, {
-			practicalResults: 1, checklistItems: 1, criteriaScores: 1, evidence: 1, assessment: 1,
+			practicalItemResults: 1, practicalResults: 1, checklistItems: 1, criteriaScores: 1, evidence: 1, assessment: 1,
 		});
 	} finally {
 		restore.forEach((fn) => fn());

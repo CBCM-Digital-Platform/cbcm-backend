@@ -7,6 +7,9 @@ module.exports = (sequelize, DataTypes) => sequelize.define('AssessmentPractical
 	practical_checklist_version: { type: DataTypes.INTEGER, allowNull: true, defaultValue: null },
 	practical_score: { type: DataTypes.INTEGER, allowNull: true, defaultValue: null },
 	practical_passed: { type: DataTypes.BOOLEAN, allowNull: true, defaultValue: null },
+	total_earned_points: { type: DataTypes.INTEGER, allowNull: true, defaultValue: null },
+	maximum_possible_points: { type: DataTypes.INTEGER, allowNull: true, defaultValue: null },
+	practical_percentage: { type: DataTypes.FLOAT, allowNull: true, defaultValue: null },
 	status: {
 		type: DataTypes.STRING,
 		allowNull: false,

@@ -3108,6 +3108,18 @@ components:
           type: integer
           nullable: true
           description: Learning module of the checklist used for the practical evaluation, derived through practical_checklist_id.
+        aggregation_method:
+          type: string
+          nullable: true
+          enum: [EQUAL_MODULE_WEIGHTING, null]
+          description: Present for module-scoped practicals; the thematic-area percentage is the equal-weighted mean of module percentages.
+        practical_percentage:
+          type: number
+          nullable: true
+          description: Official thematic-area practical percentage (0-100); null while any required module is incomplete.
+        required_modules: { type: integer, description: Number of required learning modules (0 in legacy mode). }
+        completed_modules: { type: integer, description: Modules with every required procedure submitted. }
+        pending_modules: { type: integer, description: Required modules still incomplete. }
         modules:
           type: array
           description: Per-module practical status for every learning module the mentee is assigned in this thematic area. Empty when the mentee has no module assignments (legacy single-result mode).
@@ -3119,7 +3131,14 @@ components:
               status:
                 type: string
                 enum: [pending, passed, failed]
-                description: passed only when every published checklist procedure in the module has a submitted passing result.
+                description: passed only when every published checklist procedure in the module has a submitted result and the module percentage meets the configured threshold.
+              completed: { type: boolean, description: True when every required procedure has a submitted result. }
+              percentage:
+                type: number
+                nullable: true
+                description: Module practical percentage (pooled earned/max item points); null until complete.
+              total_earned_points: { type: integer, nullable: true }
+              maximum_possible_points: { type: integer, nullable: true }
               procedures:
                 type: array
                 description: Per-procedure practical status within the module (latest published checklist version per procedure).
@@ -3132,6 +3151,10 @@ components:
                     result_id: { type: integer, nullable: true }
                     practical_score: { type: integer, nullable: true }
                     practical_passed: { type: boolean, nullable: true }
+                    practical_percentage: { type: number, nullable: true }
+                    total_earned_points: { type: integer, nullable: true }
+                    maximum_possible_points: { type: integer, nullable: true }
+                    completed: { type: boolean }
                     submitted_at: { type: string, format: date-time, nullable: true }
                     status:
                       type: string
@@ -3164,6 +3187,23 @@ components:
         practical_checklist_version: { type: integer, nullable: true }
         practical_score: { type: integer, nullable: true }
         practical_passed: { type: boolean, nullable: true }
+        total_earned_points: { type: integer, nullable: true, description: Sum of item rating scores for this procedure scope. }
+        maximum_possible_points: { type: integer, nullable: true, description: Rated item count x 5. }
+        practical_percentage: { type: number, nullable: true, description: Procedure-scope percentage (earned/max x 100). }
+        item_results:
+          type: array
+          description: Per-item ratings with the checklist version snapshot used for the evaluation.
+          items:
+            type: object
+            properties:
+              id: { type: integer }
+              checklist_item_id: { type: integer }
+              rating:
+                type: string
+                nullable: true
+                enum: [EXCELLENT, VERY_GOOD, GOOD, SATISFACTORY, POOR, null]
+              score: { type: integer, nullable: true, description: Backend-derived points (5-1 for ratings, legacy 0-4 otherwise). }
+              status: { type: string, enum: [draft, submitted] }
         status:
           type: string
           enum: [draft, submitted]
