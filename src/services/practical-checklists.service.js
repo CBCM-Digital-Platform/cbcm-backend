@@ -267,6 +267,23 @@ async function archiveChecklist(id, actor) {
 	return getChecklist(id, actor);
 }
 
+// Hard delete is only safe for drafts: published/archived checklists may be
+// referenced by assessment_practical_results and assessment_checklist_items
+// and must be archived instead to preserve evaluation history.
+async function deleteChecklist(id, actor) {
+	assertSystemAdmin(actor);
+	const checklist = await repository.findById(id);
+	if (!checklist) throw new AppError('Practical checklist was not found.', 404, 'CHECKLIST_NOT_FOUND');
+	if (checklist.status !== 'draft') {
+		throw new AppError('Only draft checklists can be deleted. Archive published or archived checklists to preserve evaluation history.', 409, 'CHECKLIST_NOT_DELETABLE');
+	}
+	await sequelize.transaction(async (transaction) => {
+		await PracticalChecklistItem.destroy({ where: { checklist_id: id }, transaction });
+		await repository.destroy(id, { transaction });
+	});
+	return { id: Number(id), deleted: true };
+}
+
 module.exports = {
 	listChecklists,
 	getChecklist,
@@ -274,4 +291,5 @@ module.exports = {
 	updateChecklist,
 	publishChecklist,
 	archiveChecklist,
+	deleteChecklist,
 };

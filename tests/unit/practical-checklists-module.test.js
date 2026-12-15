@@ -724,3 +724,138 @@ test('setPracticalResult is rejected once per-module practical results exist', a
 		restore.forEach((fn) => fn());
 	}
 });
+
+test('delete checklist removes a draft and its items', async () => {
+	const draft = { id: 5, thematic_area_id: 1, module_id: 7, procedure: 'IV', title: 'IV', status: 'draft', version: 1 };
+	let itemsDestroyed = 0;
+	let checklistDestroyed = 0;
+	const restore = [
+		stub(checklistRepository, {
+			findById: async () => draft,
+			destroy: async () => { checklistDestroyed += 1; return 1; },
+		}),
+		stub(models.PracticalChecklistItem, { destroy: async () => { itemsDestroyed += 1; return 2; } }),
+		stub(models.sequelize, { transaction: async (callback) => callback({}) }),
+	];
+	try {
+		const result = await checklistService.deleteChecklist(5, admin);
+		assert.strictEqual(result.deleted, true);
+		assert.strictEqual(itemsDestroyed, 1);
+		assert.strictEqual(checklistDestroyed, 1);
+	} finally {
+		restore.forEach((fn) => fn());
+	}
+});
+
+test('delete checklist rejects published and archived checklists', async () => {
+	for (const status of ['published', 'archived']) {
+		const restore = [
+			stub(checklistRepository, { findById: async () => ({ id: 5, status }) }),
+		];
+		try {
+			await assert.rejects(
+				checklistService.deleteChecklist(5, admin),
+				{ statusCode: 409, code: 'CHECKLIST_NOT_DELETABLE' }
+			);
+		} finally {
+			restore.forEach((fn) => fn());
+		}
+	}
+});
+
+test('delete practical result removes the row and its scoped item responses', async () => {
+	const assessment = { id: 1, mentee_id: 20, mentor_id: 10, status: 'draft', facility_id: 1, cycle_id: 1, thematic_area_id: 1 };
+	const resultRow = {
+		id: 42, assessment_id: 1, module_id: 7, procedure: 'IV insertion',
+		destroyed: false,
+		destroy: async function () { this.destroyed = true; },
+	};
+	let itemRowsDestroyed = 0;
+	const restore = [
+		stub(assessmentsRepository, {
+			findById: async () => assessment,
+			findWithIncludes: async () => ({ ...assessment }),
+		}),
+		stub(models.AssessmentPracticalResult, { findOne: async () => resultRow }),
+		stub(models.PracticalChecklist, { findAll: async () => [{ id: 5 }] }),
+		stub(models.PracticalChecklistItem, { findAll: async () => [{ id: 11 }] }),
+		stub(models.AssessmentChecklistItem, { destroy: async () => { itemRowsDestroyed += 1; return 1; } }),
+		stub(models.sequelize, { transaction: async (callback) => callback({}) }),
+	];
+	try {
+		await assessmentsService.deletePracticalResult(1, 42, mentor);
+		assert.strictEqual(resultRow.destroyed, true);
+		assert.strictEqual(itemRowsDestroyed, 1);
+	} finally {
+		restore.forEach((fn) => fn());
+	}
+});
+
+test('delete practical result rejects mentors who do not own the assessment', async () => {
+	const assessment = { id: 1, mentee_id: 20, mentor_id: 10, status: 'draft', facility_id: 1, cycle_id: 1, thematic_area_id: 1 };
+	const restore = [
+		stub(assessmentsRepository, { findById: async () => assessment }),
+	];
+	try {
+		await assert.rejects(
+			assessmentsService.deletePracticalResult(1, 42, { id: 99, role: 'mentor' }),
+			{ statusCode: 403, code: 'FORBIDDEN' }
+		);
+	} finally {
+		restore.forEach((fn) => fn());
+	}
+});
+
+test('delete assessment removes a draft and its child records', async () => {
+	const assessment = { id: 1, mentee_id: 20, mentor_id: 10, status: 'draft', facility_id: 1, cycle_id: 1, thematic_area_id: 1 };
+	const destroyed = {};
+	const track = (name) => async () => { destroyed[name] = (destroyed[name] || 0) + 1; return 1; };
+	const restore = [
+		stub(assessmentsRepository, {
+			findById: async () => assessment,
+			destroy: track('assessment'),
+		}),
+		stub(models.AssessmentPracticalResult, { destroy: track('practicalResults') }),
+		stub(models.AssessmentChecklistItem, { destroy: track('checklistItems') }),
+		stub(models.AssessmentCriteriaScore, { destroy: track('criteriaScores') }),
+		stub(models.AssessmentEvidence, { destroy: track('evidence') }),
+		stub(models.sequelize, { transaction: async (callback) => callback({}) }),
+	];
+	try {
+		const result = await assessmentsService.deleteAssessment(1, mentor);
+		assert.strictEqual(result.deleted, true);
+		assert.deepEqual(destroyed, {
+			practicalResults: 1, checklistItems: 1, criteriaScores: 1, evidence: 1, assessment: 1,
+		});
+	} finally {
+		restore.forEach((fn) => fn());
+	}
+});
+
+test('delete assessment rejects non-draft statuses', async () => {
+	for (const status of ['in_review', 'finalized', 'reviewed']) {
+		const assessment = { id: 1, mentee_id: 20, mentor_id: 10, status, facility_id: 1, cycle_id: 1, thematic_area_id: 1 };
+		const restore = [stub(assessmentsRepository, { findById: async () => assessment })];
+		try {
+			await assert.rejects(
+				assessmentsService.deleteAssessment(1, mentor),
+				{ statusCode: 409, code: 'ASSESSMENT_NOT_DELETABLE' }
+			);
+		} finally {
+			restore.forEach((fn) => fn());
+		}
+	}
+});
+
+test('delete assessment rejects mentors who do not own the assessment', async () => {
+	const assessment = { id: 1, mentee_id: 20, mentor_id: 10, status: 'draft', facility_id: 1, cycle_id: 1, thematic_area_id: 1 };
+	const restore = [stub(assessmentsRepository, { findById: async () => assessment })];
+	try {
+		await assert.rejects(
+			assessmentsService.deleteAssessment(1, { id: 99, role: 'mentor' }),
+			{ statusCode: 403, code: 'FORBIDDEN' }
+		);
+	} finally {
+		restore.forEach((fn) => fn());
+	}
+});

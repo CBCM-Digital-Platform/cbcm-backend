@@ -19,6 +19,10 @@ async function update(id, data, options = {}) {
 	return findById(id, options);
 }
 
+async function destroy(id, options = {}) {
+	return PracticalChecklist.destroy({ where: { id }, ...options });
+}
+
 async function nextVersion(thematicAreaId, moduleId, procedure) {
 	const where = { thematic_area_id: thematicAreaId, procedure };
 	where.module_id = moduleId ?? null;
@@ -68,6 +72,7 @@ module.exports = {
 	findMany,
 	create,
 	update,
+	destroy,
 	nextVersion,
 	replaceItems,
 	listItems,

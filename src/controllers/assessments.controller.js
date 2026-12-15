@@ -119,6 +119,22 @@ async function submitPracticalEvaluation(req, res) {
 	}
 }
 
+async function deletePracticalResult(req, res) {
+	try {
+		return successResponse(res, 200, await service.deletePracticalResult(Number(req.params.id), Number(req.params.resultId), req.user));
+	} catch (error) {
+		return controllerError(res, error, 'Unable to delete the practical result.');
+	}
+}
+
+async function deleteAssessment(req, res) {
+	try {
+		return successResponse(res, 200, await service.deleteAssessment(Number(req.params.id), req.user));
+	} catch (error) {
+		return controllerError(res, error, 'Unable to delete the assessment.');
+	}
+}
+
 async function getCertificateEligibility(req, res) {
 	try {
 		return successResponse(res, 200, await service.getCertificateEligibility(Number(req.params.id), req.user));
@@ -141,5 +157,7 @@ module.exports = {
 	setPracticalResult,
 	getPracticalChecklist,
 	submitPracticalEvaluation,
+	deletePracticalResult,
+	deleteAssessment,
 	getCertificateEligibility,
 };

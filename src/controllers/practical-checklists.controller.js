@@ -59,4 +59,12 @@ async function archive(req, res) {
 	}
 }
 
-module.exports = { list, getById, create, update, publish, archive };
+async function remove(req, res) {
+	try {
+		return successResponse(res, 200, await service.deleteChecklist(Number(req.params.id), req.user));
+	} catch (error) {
+		return controllerError(res, error, 'Unable to delete the practical checklist.');
+	}
+}
+
+module.exports = { list, getById, create, update, publish, archive, remove };

@@ -349,6 +349,28 @@ async function upsertPracticalResult(where, data) {
 	return null;
 }
 
+// Item responses are scoped to an evaluation's (thematic area, module,
+// procedure) so re-evaluating never disturbs checklist item rows belonging
+// to other modules' practical evaluations on the same assessment.
+async function listPracticalScopeItemIds(assessment, moduleId, procedure) {
+	const { PracticalChecklist, PracticalChecklistItem } = require('../models');
+	const scopeChecklists = await PracticalChecklist.findAll({
+		where: {
+			thematic_area_id: assessment.thematic_area_id,
+			procedure,
+			module_id: moduleId ?? null,
+		},
+		attributes: ['id'],
+	});
+	const scopeChecklistIds = scopeChecklists.map((row) => row.id);
+	if (!scopeChecklistIds.length) return [];
+	const scopeItems = await PracticalChecklistItem.findAll({
+		where: { checklist_id: { [Op.in]: scopeChecklistIds } },
+		attributes: ['id'],
+	});
+	return scopeItems.map((row) => row.id);
+}
+
 function assertCanManageAssessmentResults(assessment, actor) {
 	if (!actor) throw new AppError('You do not have permission to manage this assessment.', 403, 'FORBIDDEN');
 	if (SYSTEM_ADMIN_ROLES.includes(actor.role)) return;
@@ -1387,25 +1409,7 @@ async function submitPracticalEvaluation(assessmentId, payload, actor) {
 		};
 	}
 
-	// Item responses are scoped to this evaluation's (thematic area, module,
-	// procedure) so re-evaluating never disturbs checklist item rows belonging
-	// to other modules' practical evaluations on the same assessment.
-	const scopeChecklists = await PracticalChecklist.findAll({
-		where: {
-			thematic_area_id: assessment.thematic_area_id,
-			procedure: checklist.procedure,
-			module_id: checklist.module_id ?? null,
-		},
-		attributes: ['id'],
-	});
-	const scopeChecklistIds = scopeChecklists.map((row) => row.id);
-	const scopeItems = scopeChecklistIds.length
-		? await PracticalChecklistItem.findAll({
-			where: { checklist_id: { [Op.in]: scopeChecklistIds } },
-			attributes: ['id'],
-		})
-		: [];
-	const scopeItemIds = scopeItems.map((row) => row.id);
+	const scopeItemIds = await listPracticalScopeItemIds(assessment, checklist.module_id, checklist.procedure);
 
 	// Per-module pass state: explicit practical_score uses the configured
 	// threshold; otherwise fall back to the required-item rule (all required
@@ -1503,6 +1507,58 @@ async function submitPracticalEvaluation(assessmentId, payload, actor) {
 	return detail;
 }
 
+// Deletes one per-module practical result and its scoped checklist item
+// responses. The module returns to pending for certificate eligibility
+// until a new evaluation is submitted.
+async function deletePracticalResult(assessmentId, resultId, actor) {
+	const assessment = await repository.findById(assessmentId);
+	if (!assessment) throw new AppError('Assessment was not found.', 404, 'ASSESSMENT_NOT_FOUND');
+	assertCanManageAssessmentResults(assessment, actor);
+	if (assessment.status !== AssessmentStatus.DRAFT && assessment.status !== AssessmentStatus.IN_REVIEW) {
+		throw new AppError('Only draft or in-review assessments can be updated.', 400, 'INVALID_STATUS');
+	}
+
+	const result = await AssessmentPracticalResult.findOne({
+		where: { id: resultId, assessment_id: assessmentId },
+	});
+	if (!result) throw new AppError('Practical result was not found.', 404, 'PRACTICAL_RESULT_NOT_FOUND');
+
+	const scopeItemIds = await listPracticalScopeItemIds(assessment, result.module_id, result.procedure);
+	await sequelize.transaction(async (transaction) => {
+		await AssessmentChecklistItem.destroy({
+			where: {
+				assessment_id: assessmentId,
+				checklist_item_id: { [Op.in]: scopeItemIds.length ? scopeItemIds : [0] },
+			},
+			transaction,
+		});
+		await result.destroy({ transaction });
+	});
+
+	const updated = await repository.findWithIncludes(assessmentId);
+	return toAssessmentDetailResponse(updated);
+}
+
+// Deletes a draft assessment and all of its child records (criteria scores,
+// checklist items, evidence, practical results). Finalized or reviewed
+// assessments are certificate-eligibility history and cannot be deleted.
+async function deleteAssessment(id, actor) {
+	const assessment = await repository.findById(id);
+	if (!assessment) throw new AppError('Assessment was not found.', 404, 'ASSESSMENT_NOT_FOUND');
+	assertCanManageAssessmentResults(assessment, actor);
+	if (assessment.status !== AssessmentStatus.DRAFT) {
+		throw new AppError('Only draft assessments can be deleted. Finalized or reviewed assessments are part of the certificate record.', 409, 'ASSESSMENT_NOT_DELETABLE');
+	}
+	await sequelize.transaction(async (transaction) => {
+		await AssessmentPracticalResult.destroy({ where: { assessment_id: id }, transaction });
+		await AssessmentChecklistItem.destroy({ where: { assessment_id: id }, transaction });
+		await AssessmentCriteriaScore.destroy({ where: { assessment_id: id }, transaction });
+		await AssessmentEvidence.destroy({ where: { assessment_id: id }, transaction });
+		await repository.destroy(id, { transaction });
+	});
+	return { id: Number(id), deleted: true };
+}
+
 module.exports = {
 	listAssessments,
 	getAssessment,
@@ -1519,4 +1575,6 @@ module.exports = {
 	getCertificateEligibility,
 	getApplicablePracticalChecklists,
 	submitPracticalEvaluation,
+	deletePracticalResult,
+	deleteAssessment,
 };

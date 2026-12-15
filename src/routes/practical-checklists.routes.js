@@ -243,4 +243,32 @@ router.post('/:id/publish', publishChecklistValidation, validateRequest, control
  */
 router.post('/:id/archive', archiveChecklistValidation, validateRequest, controller.archive);
 
+/**
+ * @openapi
+ * /api/v1/practical-checklists/{id}:
+ *   delete:
+ *     summary: Delete a practical checklist draft
+ *     description: Permanently deletes a draft checklist and its items. Only drafts can be deleted — published or archived checklists must be archived instead to preserve evaluation history. System Admin only.
+ *     tags: [Practical Checklists]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: integer }
+ *     responses:
+ *       200:
+ *         description: Checklist deleted
+ *       401:
+ *         description: Authentication required
+ *       403:
+ *         description: Only system administrators can manage checklists
+ *       404:
+ *         description: Checklist not found
+ *       409:
+ *         description: Checklist is not a draft
+ */
+router.delete('/:id', checklistIdValidation, validateRequest, controller.remove);
+
 module.exports = router;

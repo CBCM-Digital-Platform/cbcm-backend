@@ -16,6 +16,7 @@ const {
 	setPracticalResultValidation,
 	practicalChecklistQueryValidation,
 	practicalEvaluationValidation,
+	practicalResultIdValidation,
 } = require('../validators/assessments.validator');
 
 const router = express.Router();
@@ -209,6 +210,36 @@ router.post('/', createAssessmentValidation, validateRequest, controller.create)
  *         description: Assessment not found
  */
 router.patch('/:id', updateAssessmentValidation, validateRequest, controller.update);
+
+/**
+ * @openapi
+ * /api/v1/assessments/{id}:
+ *   delete:
+ *     summary: Delete a draft assessment
+ *     description: Permanently deletes a draft assessment and all of its child records (pre-test scores, checklist items, evidence, per-module practical results). Only draft assessments can be deleted — finalized or reviewed assessments are certificate-eligibility history. Allowed for the assigned mentor, facility admins in scope, and system admins.
+ *     tags: [Assessments]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: integer, minimum: 1 }
+ *     responses:
+ *       200:
+ *         description: Assessment deleted
+ *       400:
+ *         description: Invalid assessment ID
+ *       401:
+ *         description: Authentication required
+ *       403:
+ *         description: Authorization failed
+ *       404:
+ *         description: Assessment not found
+ *       409:
+ *         description: Assessment is not a draft (ASSESSMENT_NOT_DELETABLE)
+ */
+router.delete('/:id', assessmentIdValidation, validateRequest, controller.deleteAssessment);
 
 /**
  * @openapi
@@ -590,6 +621,38 @@ router.get('/:id/practical-checklist', practicalChecklistQueryValidation, valida
  *         description: No active passing rule configured
  */
 router.post('/:id/practical-evaluation', practicalEvaluationValidation, validateRequest, controller.submitPracticalEvaluation);
+
+/**
+ * @openapi
+ * /api/v1/assessments/{id}/practical-results/{resultId}:
+ *   delete:
+ *     summary: Delete a per-module practical result
+ *     description: Deletes one practical evaluation result (assessment_practical_results row) and its scoped checklist item responses for the assessment. The affected module returns to pending for certificate eligibility until a new evaluation is submitted. Allowed for the assigned mentor, facility admins in scope, and system admins; only draft or in-review assessments can be modified.
+ *     tags: [Assessments]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: integer, minimum: 1 }
+ *       - in: path
+ *         name: resultId
+ *         required: true
+ *         schema: { type: integer, minimum: 1 }
+ *     responses:
+ *       200:
+ *         description: Practical result deleted
+ *       400:
+ *         description: Invalid IDs or assessment status does not allow updates
+ *       401:
+ *         description: Authentication required
+ *       403:
+ *         description: Authorization failed
+ *       404:
+ *         description: Assessment or practical result not found
+ */
+router.delete('/:id/practical-results/:resultId', practicalResultIdValidation, validateRequest, controller.deletePracticalResult);
 
 /**
  * @openapi
