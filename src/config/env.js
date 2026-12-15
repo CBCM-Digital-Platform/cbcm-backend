@@ -61,6 +61,15 @@ const env = {
   AI_REQUEST_TIMEOUT: parsePositiveInteger(process.env.AI_REQUEST_TIMEOUT, 60000, 'AI_REQUEST_TIMEOUT'),
   AI_MAX_RETRIES: parsePositiveInteger(process.env.AI_MAX_RETRIES, 2, 'AI_MAX_RETRIES'),
   AI_SEND_USER_CONTEXT: process.env.AI_SEND_USER_CONTEXT === 'true',
+  LLM_PROVIDER: String(process.env.LLM_PROVIDER || 'gemini').trim().toLowerCase() || 'gemini',
+  OPENROUTER_API_KEY: String(process.env.OPENROUTER_API_KEY || '').trim(),
+  OPENROUTER_BASE_URL: String(process.env.OPENROUTER_BASE_URL || 'https://openrouter.ai/api/v1').trim().replace(/\/+$/, ''),
+  OPENROUTER_MODELS: String(process.env.OPENROUTER_MODELS || '').trim(),
+  OPENROUTER_VERIFIER_MODEL: String(process.env.OPENROUTER_VERIFIER_MODEL || '').trim(),
+  OPENROUTER_APP_NAME: String(process.env.OPENROUTER_APP_NAME || 'CBCM').trim(),
+  OPENROUTER_DATA_SHARING_APPROVED: process.env.OPENROUTER_DATA_SHARING_APPROVED === 'true',
+  AI_ANSWER_VERIFICATION_ENABLED: process.env.AI_ANSWER_VERIFICATION_ENABLED !== 'false',
+  AI_QUALITY_MAX_FALLBACKS: parsePositiveInteger(process.env.AI_QUALITY_MAX_FALLBACKS, 2, 'AI_QUALITY_MAX_FALLBACKS'),
 };
 
 module.exports = env;

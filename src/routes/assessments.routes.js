@@ -16,6 +16,7 @@ const {
 	setPracticalResultValidation,
 	practicalChecklistQueryValidation,
 	practicalEvaluationValidation,
+	practicalResultIdValidation,
 } = require('../validators/assessments.validator');
 
 const router = express.Router();
@@ -101,7 +102,7 @@ router.get('/', listAssessmentsValidation, validateRequest, controller.list);
  * /api/v1/assessments/{id}:
  *   get:
  *     summary: Get an assessment
- *     description: Retrieves a specific assessment by ID with pre-test scores, checklist items, and evidence.
+ *     description: Retrieves a specific assessment by ID with pre-test scores, checklist items (each tagged with module_id, module_title, procedure, and practical_checklist_id/version, plus a practical_checklist_groups array grouping items by module/procedure/checklist), per-module practical results (practical_results, one entry per evaluated module/procedure scope), and evidence.
  *     tags: [Assessments]
  *     security:
  *       - bearerAuth: []
@@ -209,6 +210,36 @@ router.post('/', createAssessmentValidation, validateRequest, controller.create)
  *         description: Assessment not found
  */
 router.patch('/:id', updateAssessmentValidation, validateRequest, controller.update);
+
+/**
+ * @openapi
+ * /api/v1/assessments/{id}:
+ *   delete:
+ *     summary: Delete a draft assessment
+ *     description: Permanently deletes a draft assessment and all of its child records (pre-test scores, checklist items, evidence, per-module practical results). Only draft assessments can be deleted — finalized or reviewed assessments are certificate-eligibility history. Allowed for the assigned mentor, facility admins in scope, and system admins.
+ *     tags: [Assessments]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: integer, minimum: 1 }
+ *     responses:
+ *       200:
+ *         description: Assessment deleted
+ *       400:
+ *         description: Invalid assessment ID
+ *       401:
+ *         description: Authentication required
+ *       403:
+ *         description: Authorization failed
+ *       404:
+ *         description: Assessment not found
+ *       409:
+ *         description: Assessment is not a draft (ASSESSMENT_NOT_DELETABLE)
+ */
+router.delete('/:id', assessmentIdValidation, validateRequest, controller.deleteAssessment);
 
 /**
  * @openapi
@@ -455,7 +486,7 @@ router.post('/:id/evidence', addEvidenceValidation, validateRequest, controller.
  * /api/v1/assessments/{id}/practical-result:
  *   post:
  *     summary: Set practical assessment result
- *     description: The assigned mentor records the practical assessment result (1-5 scale) for an assessment.
+ *     description: The assigned mentor records the practical assessment result (1-5 scale) for an assessment. Legacy endpoint only — it writes the single assessment-level practical fields and is rejected with 409 MODULE_SCOPED_PRACTICAL once the assessment has per-module practical results or the mentee has module assignments in scope; use POST /{id}/practical-evaluation for module-scoped practical exams.
  *     tags: [Assessments]
  *     security:
  *       - bearerAuth: []
@@ -493,6 +524,8 @@ router.post('/:id/evidence', addEvidenceValidation, validateRequest, controller.
  *         description: Authorization failed
  *       404:
  *         description: Assessment not found
+ *       409:
+ *         description: Assessment uses per-module practical evaluations (MODULE_SCOPED_PRACTICAL)
  */
 router.post('/:id/practical-result', setPracticalResultValidation, validateRequest, controller.setPracticalResult);
 
@@ -501,7 +534,7 @@ router.post('/:id/practical-result', setPracticalResultValidation, validateReque
  * /api/v1/assessments/{id}/practical-checklist:
  *   get:
  *     summary: Get applicable practical checklists
- *     description: Returns the published practical checklist templates applicable to the assessment's thematic area (latest version per procedure). Optionally filter by procedure name. Assigned mentors, facility admins in scope, and system admins may view.
+ *     description: Returns the published practical checklist templates applicable to the assessment's thematic area (latest version per module + procedure). Optionally filter by procedure name or module_id. Each checklist includes its module_id. Assigned mentors, facility admins in scope, and system admins may view.
  *     tags: [Assessments]
  *     security:
  *       - bearerAuth: []
@@ -513,6 +546,9 @@ router.post('/:id/practical-result', setPracticalResultValidation, validateReque
  *       - in: query
  *         name: procedure
  *         schema: { type: string }
+ *       - in: query
+ *         name: module_id
+ *         schema: { type: integer }
  *     responses:
  *       200:
  *         description: Applicable published practical checklists
@@ -530,7 +566,7 @@ router.get('/:id/practical-checklist', practicalChecklistQueryValidation, valida
  * /api/v1/assessments/{id}/practical-evaluation:
  *   post:
  *     summary: Submit practical checklist evaluation
- *     description: The assigned mentor evaluates the mentee against a published practical checklist for the assessment's thematic area. Responses are stored per checklist item with the checklist version for traceability. Set submit=true to finalize the evaluation; all required items must then have a response. An optional overall practical_score (1-5) records the mentor's rating and is evaluated against the active passing rule's practical threshold. Saving with submit=false stores a draft evaluation that can be updated without losing prior responses.
+ *     description: The assigned mentor evaluates the mentee against a published practical checklist for the assessment's thematic area. When the checklist is scoped to a learning module, module_id is required and must match the checklist's module; the mentee must also hold an active learning-module assignment for that module in the assessment's cycle and the mentor must have module access. Module-less legacy checklists reject an explicit module_id and skip module authorization. Each evaluation is stored as an independent per-module practical result (assessment_practical_results) keyed by module and procedure, so evaluating one module never overwrites another module's result; the assessment-level practical_* fields mirror the most recent evaluation for backward compatibility. Responses are stored per checklist item, scoped to the evaluated module/procedure. Set submit=true to finalize the evaluation; all required items must then have a response. An optional overall practical_score (1-5) records the mentor's rating and is evaluated against the active passing rule's practical threshold. Saving with submit=false stores a draft result that can be updated without losing prior responses.
  *     tags: [Assessments]
  *     security:
  *       - bearerAuth: []
@@ -549,6 +585,9 @@ router.get('/:id/practical-checklist', practicalChecklistQueryValidation, valida
  *             properties:
  *               checklist_id:
  *                 type: integer
+ *               module_id:
+ *                 type: integer
+ *                 description: Required when the checklist is module-scoped; must equal the checklist module_id. The mentee's active module assignment and the mentor's module access are verified server-side.
  *               responses:
  *                 type: array
  *                 items:
@@ -569,11 +608,11 @@ router.get('/:id/practical-checklist', practicalChecklistQueryValidation, valida
  *       200:
  *         description: Practical evaluation saved
  *       400:
- *         description: Validation error or incomplete checklist
+ *         description: Validation error, incomplete checklist, or module/checklist scope mismatch
  *       401:
  *         description: Authentication required
  *       403:
- *         description: Only the assigned mentor can submit practical evaluations
+ *         description: Only the assigned mentor can submit, or the mentee lacks an active module assignment / the mentor lacks module access (MODULE_NOT_ASSIGNED, MODULE_ACCESS_DENIED)
  *       404:
  *         description: Assessment or checklist not found
  *       409:
@@ -585,10 +624,42 @@ router.post('/:id/practical-evaluation', practicalEvaluationValidation, validate
 
 /**
  * @openapi
+ * /api/v1/assessments/{id}/practical-results/{resultId}:
+ *   delete:
+ *     summary: Delete a per-module practical result
+ *     description: Deletes one practical evaluation result (assessment_practical_results row) and its scoped checklist item responses for the assessment. The affected module returns to pending for certificate eligibility until a new evaluation is submitted. Allowed for the assigned mentor, facility admins in scope, and system admins; only draft or in-review assessments can be modified.
+ *     tags: [Assessments]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: integer, minimum: 1 }
+ *       - in: path
+ *         name: resultId
+ *         required: true
+ *         schema: { type: integer, minimum: 1 }
+ *     responses:
+ *       200:
+ *         description: Practical result deleted
+ *       400:
+ *         description: Invalid IDs or assessment status does not allow updates
+ *       401:
+ *         description: Authentication required
+ *       403:
+ *         description: Authorization failed
+ *       404:
+ *         description: Assessment or practical result not found
+ */
+router.delete('/:id/practical-results/:resultId', practicalResultIdValidation, validateRequest, controller.deletePracticalResult);
+
+/**
+ * @openapi
  * /api/v1/assessments/{id}/certificate-eligibility:
  *   get:
  *     summary: Get certificate eligibility
- *     description: Returns pre-test, post-test, and practical results compared against the applicable active passing rule configured by the Super Admin (pre_test_threshold, post_test_threshold, practical_threshold), plus prerequisite and finalized/reviewed lifecycle requirements. Pre-test is diagnostic/informational only (components.pre_test.informational=true, required_for_certificate=false) and never blocks eligibility; only the post-test score and the practical score are mandatory certificate requirements. Exam POST_TEST results are synchronized to the assessment score fields. If no applicable active passing rule exists, a 422 NO_ACTIVE_PASSING_RULE error is returned instead of falling back to hardcoded thresholds. Mentors may view their mentees' assessments, mentees their own, Facility Admins assessments in their facility, and System Admins within their permitted scope.
+ *     description: Returns pre-test, post-test, and practical results compared against the applicable active passing rule configured by the Super Admin (pre_test_threshold, post_test_threshold, practical_threshold), plus prerequisite and finalized/reviewed lifecycle requirements. Pre-test is diagnostic/informational only (components.pre_test.informational=true, required_for_certificate=false) and never blocks eligibility; only the post-test score and the practical score are mandatory certificate requirements. When the mentee has active learning-module assignments in the assessment's thematic area, components.practical.status is derived from the per-module practical results stored in assessment_practical_results — every assigned module must have a submitted passing result, and components.practical.modules lists each module's pending/passed/failed status with a per-procedure breakdown — a module passes only when every published checklist procedure has a submitted passing result. Without module assignments, the legacy single assessment-level practical result applies. Exam POST_TEST results are synchronized to the assessment score fields. If no applicable active passing rule exists, a 422 NO_ACTIVE_PASSING_RULE error is returned instead of falling back to hardcoded thresholds. Mentors may view their mentees' assessments, mentees their own, Facility Admins assessments in their facility, and System Admins within their permitted scope.
  *     tags: [Assessments]
  *     security:
  *       - bearerAuth: []

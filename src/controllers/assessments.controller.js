@@ -103,8 +103,8 @@ async function setPracticalResult(req, res) {
 
 async function getPracticalChecklist(req, res) {
 	try {
-		const { procedure } = matchedData(req, { locations: ['query'] }) || {};
-		return successResponse(res, 200, await service.getApplicablePracticalChecklists(Number(req.params.id), req.user, { procedure }));
+		const { procedure, module_id } = matchedData(req, { locations: ['query'] }) || {};
+		return successResponse(res, 200, await service.getApplicablePracticalChecklists(Number(req.params.id), req.user, { procedure, module_id }));
 	} catch (error) {
 		return controllerError(res, error, 'Unable to load the practical checklist.');
 	}
@@ -116,6 +116,22 @@ async function submitPracticalEvaluation(req, res) {
 		return successResponse(res, 200, await service.submitPracticalEvaluation(Number(req.params.id), payload, req.user));
 	} catch (error) {
 		return controllerError(res, error, 'Unable to submit the practical evaluation.');
+	}
+}
+
+async function deletePracticalResult(req, res) {
+	try {
+		return successResponse(res, 200, await service.deletePracticalResult(Number(req.params.id), Number(req.params.resultId), req.user));
+	} catch (error) {
+		return controllerError(res, error, 'Unable to delete the practical result.');
+	}
+}
+
+async function deleteAssessment(req, res) {
+	try {
+		return successResponse(res, 200, await service.deleteAssessment(Number(req.params.id), req.user));
+	} catch (error) {
+		return controllerError(res, error, 'Unable to delete the assessment.');
 	}
 }
 
@@ -141,5 +157,7 @@ module.exports = {
 	setPracticalResult,
 	getPracticalChecklist,
 	submitPracticalEvaluation,
+	deletePracticalResult,
+	deleteAssessment,
 	getCertificateEligibility,
 };

@@ -1,6 +1,7 @@
 module.exports = (sequelize, DataTypes) => sequelize.define('PracticalChecklist', {
 	id: { type: DataTypes.INTEGER, primaryKey: true, autoIncrement: true },
 	thematic_area_id: { type: DataTypes.INTEGER, allowNull: false },
+	module_id: { type: DataTypes.INTEGER, allowNull: true, defaultValue: null },
 	procedure: { type: DataTypes.STRING, allowNull: false },
 	title: { type: DataTypes.STRING, allowNull: false },
 	description: { type: DataTypes.TEXT, allowNull: true },

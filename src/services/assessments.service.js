@@ -1,5 +1,5 @@
 // src/services/assessments.service.js
-const { sequelize, Assessment, AssessmentCriteriaScore, AssessmentChecklistItem, AssessmentEvidence, User, Facility, MentorshipCycle, ThematicArea, Assignment } = require('../models');
+const { sequelize, Assessment, AssessmentCriteriaScore, AssessmentChecklistItem, AssessmentEvidence, AssessmentPracticalResult, LearningModule, User, Facility, MentorshipCycle, ThematicArea, Assignment } = require('../models');
 const { Op } = require('sequelize');
 const AppError = require('../errors/app-error');
 const { canAccessFacility, canAccessUser, SYSTEM_ADMIN_ROLES, FACILITY_ADMIN_ROLES } = require('../constants/roles.constants');
@@ -14,6 +14,7 @@ const Role = require('../enums/role.enum');
 const { logActivity } = require('../utils/activity-logger.util');
 const notificationService = require('./notifications.service');
 const passingRulesService = require('./assessment-passing-rules.service');
+const learningRepository = require('../repositories/learning.repository');
 
 const ASSESSMENT_FIELDS = [
 	'mentee_id', 'mentor_id', 'facility_id', 'cycle_id', 'thematic_area_id', 'status',
@@ -51,17 +52,57 @@ function toAssessmentDetailResponse(assessment) {
 	}
 
 	if (value.checklistItems) {
-		response.checklist_items = value.checklistItems.map((ci) => ({
-			id: ci.id,
-			checklist_item_id: ci.checklist_item_id ?? null,
-			item: ci.item,
-			checked: ci.checked,
-			score: ci.score,
-			required: ci.required,
-			response_status: ci.response_status ?? null,
-			comment: ci.comment ?? null,
-			not_applicable_reason: ci.not_applicable_reason ?? null,
-		}));
+		const checklistScopeOf = (ci) => {
+			const checklist = ci.templateItem?.checklist || ci.templateItem?.checklist?.toJSON?.() || null;
+			const plain = checklist?.toJSON ? checklist.toJSON() : checklist;
+			const moduleInfo = plain?.module?.toJSON ? plain.module.toJSON() : plain?.module;
+			return {
+				module_id: plain?.module_id ?? null,
+				module_title: moduleInfo?.title ?? null,
+				procedure: plain?.procedure ?? null,
+				practical_checklist_id: plain?.id ?? null,
+				practical_checklist_version: plain?.version ?? null,
+			};
+		};
+		response.checklist_items = value.checklistItems.map((ci) => {
+			const item = ci.toJSON ? ci.toJSON() : ci;
+			const scope = checklistScopeOf(item);
+			return {
+				id: item.id,
+				checklist_item_id: item.checklist_item_id ?? null,
+				item: item.item,
+				checked: item.checked,
+				score: item.score,
+				required: item.required,
+				response_status: item.response_status ?? null,
+				comment: item.comment ?? null,
+				not_applicable_reason: item.not_applicable_reason ?? null,
+				module_id: scope.module_id,
+				module_title: scope.module_title,
+				procedure: scope.procedure,
+				practical_checklist_id: scope.practical_checklist_id,
+				practical_checklist_version: scope.practical_checklist_version,
+			};
+		});
+
+		// Group items by the practical examination they belong to so items
+		// from different modules/procedures are never presented as one exam.
+		const groups = new Map();
+		for (const item of response.checklist_items) {
+			const key = `${item.module_id ?? 'none'}::${item.procedure ?? 'none'}::${item.practical_checklist_id ?? 'none'}`;
+			if (!groups.has(key)) {
+				groups.set(key, {
+					module_id: item.module_id,
+					module_title: item.module_title,
+					procedure: item.procedure,
+					practical_checklist_id: item.practical_checklist_id,
+					practical_checklist_version: item.practical_checklist_version,
+					items: [],
+				});
+			}
+			groups.get(key).items.push(item);
+		}
+		response.practical_checklist_groups = [...groups.values()];
 	}
 
 	if (value.evidence) {
@@ -72,6 +113,29 @@ function toAssessmentDetailResponse(assessment) {
 			uploaded_by: ev.uploaded_by,
 			uploaded_at: ev.uploaded_at,
 		}));
+	}
+
+	if (value.practicalResults) {
+		response.practical_results = value.practicalResults.map((result) => {
+			const row = result.toJSON ? result.toJSON() : result;
+			return {
+				id: row.id,
+				assessment_id: row.assessment_id,
+				module_id: row.module_id ?? null,
+				module: row.module ? { id: row.module.id, title: row.module.title } : null,
+				procedure: row.procedure,
+				practical_checklist_id: row.practical_checklist_id ?? null,
+				practical_checklist_version: row.practical_checklist_version ?? null,
+				practical_score: row.practical_score ?? null,
+				practical_passed: row.practical_passed ?? null,
+				status: row.status,
+				evaluated_by: row.evaluated_by ?? null,
+				evaluated_at: row.evaluated_at ?? null,
+				submitted_at: row.submitted_at ?? null,
+				created_at: row.created_at,
+				updated_at: row.updated_at,
+			};
+		});
 	}
 
 	return response;
@@ -134,6 +198,177 @@ function calculatePracticalPass(checklistItems) {
 	// Check if any required item scored below 3
 	const hasLowScore = requiredItems.some((item) => item.score < 3);
 	return !hasLowScore;
+}
+
+// Modules the mentee is expected to complete practical assessments for are
+// derived from their active learning-module progress grants for the
+// assessment's cycle, restricted to modules inside the assessment's
+// thematic area. Not every module in the thematic area is required.
+async function listRequiredPracticalModules(assessment) {
+	if (!assessment?.mentee_id) return [];
+	const progressRecords = await learningRepository.listProgressForMentee(assessment.mentee_id, {
+		cycleId: assessment.cycle_id ?? undefined,
+	});
+	const moduleIds = [...new Set(
+		progressRecords.map((record) => Number(record.module_id)).filter((id) => Number.isFinite(id))
+	)];
+	if (!moduleIds.length) return [];
+	const modules = await LearningModule.findAll({
+		where: { id: { [Op.in]: moduleIds } },
+		attributes: ['id', 'title', 'thematic_area_id'],
+	});
+	return modules.filter((module) => Number(module.thematic_area_id) === Number(assessment.thematic_area_id));
+}
+
+// Per-module practical evaluation state. The practical requirement for a
+// module is every published practical checklist (latest version per
+// procedure) in that module: each procedure needs a submitted result whose
+// practical_passed is true. Any submitted failure marks the procedure — and
+// therefore the module — failed; anything else keeps it pending. Modules
+// without any published checklist stay pending (fail closed). When the
+// mentee has no module grants in scope the mode is 'legacy' and callers fall
+// back to the single assessment-level result.
+async function getPracticalEvaluationSummary(assessment) {
+	const requiredModules = await listRequiredPracticalModules(assessment);
+	const resultRows = await AssessmentPracticalResult.findAll({
+		where: { assessment_id: assessment.id },
+		order: [['id', 'ASC']],
+	});
+	const results = resultRows.map((row) => (row.toJSON ? row.toJSON() : row));
+
+	if (!requiredModules.length) {
+		return { mode: 'legacy', overall: null, required_modules: [], results };
+	}
+
+	// Latest published version per (module, procedure) defines the required
+	// practical evaluations. Older published versions are superseded.
+	const { PracticalChecklist } = require('../models');
+	const publishedChecklists = await PracticalChecklist.findAll({
+		where: {
+			thematic_area_id: assessment.thematic_area_id,
+			module_id: { [Op.in]: requiredModules.map((module) => module.id) },
+			status: 'published',
+		},
+		attributes: ['id', 'module_id', 'procedure', 'version'],
+	});
+	const requiredByModuleProcedure = new Map();
+	for (const checklist of publishedChecklists) {
+		const key = `${checklist.module_id}::${String(checklist.procedure).toLowerCase()}`;
+		const existing = requiredByModuleProcedure.get(key);
+		if (!existing || Number(checklist.version) > Number(existing.version)) {
+			requiredByModuleProcedure.set(key, checklist);
+		}
+	}
+	const resultByScope = new Map(results.map((row) => [
+		`${row.module_id ?? 'none'}::${String(row.procedure).toLowerCase()}`,
+		row,
+	]));
+
+	const moduleResults = requiredModules.map((module) => {
+		const procedures = [...requiredByModuleProcedure.entries()]
+			.filter(([key]) => key.startsWith(`${module.id}::`))
+			.map(([, checklist]) => {
+				const result = resultByScope.get(`${module.id}::${String(checklist.procedure).toLowerCase()}`) || null;
+				const submitted = result?.status === 'submitted';
+				const status = !result || !submitted ? 'pending'
+					: result.practical_passed === true ? 'passed'
+						: result.practical_passed === false ? 'failed' : 'pending';
+				return {
+					procedure: checklist.procedure,
+					checklist_id: checklist.id,
+					checklist_version: checklist.version,
+					result_id: result?.id ?? null,
+					practical_score: result?.practical_score ?? null,
+					practical_passed: result?.practical_passed ?? null,
+					submitted_at: result?.submitted_at ?? null,
+					status,
+				};
+			});
+
+		let status;
+		if (!procedures.length) {
+			status = 'pending';
+		} else if (procedures.every((procedure) => procedure.status === 'passed')) {
+			status = 'passed';
+		} else if (procedures.some((procedure) => procedure.status === 'failed')) {
+			status = 'failed';
+		} else {
+			status = 'pending';
+		}
+
+		const latest = results.filter((row) => Number(row.module_id) === Number(module.id)).slice(-1)[0] || null;
+		return {
+			module_id: module.id,
+			module_title: module.title ?? null,
+			status,
+			procedures,
+			result_id: latest?.id ?? null,
+			procedure: latest?.procedure ?? null,
+			practical_score: latest?.practical_score ?? null,
+			practical_passed: latest?.practical_passed ?? null,
+			checklist_id: latest?.practical_checklist_id ?? null,
+			checklist_version: latest?.practical_checklist_version ?? null,
+			submitted_at: latest?.submitted_at ?? null,
+		};
+	});
+
+	const overall = moduleResults.some((module) => module.status === 'pending') ? 'pending'
+		: moduleResults.some((module) => module.status === 'failed') ? 'failed'
+			: 'passed';
+	return { mode: 'modules', overall, required_modules: moduleResults, results };
+}
+
+function isUniqueConstraintError(error) {
+	return error?.name === 'SequelizeUniqueConstraintError'
+		|| error?.original?.code === '23505'
+		|| /SQLITE_CONSTRAINT/i.test(error?.original?.message || error?.message || '');
+}
+
+// Finds or creates the per-module practical result for
+// (assessment_id, module_id, procedure). Runs outside the caller's
+// transaction so a concurrent insert that loses the unique-index race can
+// be retried as an update instead of aborting the whole transaction.
+// Undefined fields are stripped so updates preserve existing values
+// (e.g. a draft re-save keeps a previously submitted status/score).
+async function upsertPracticalResult(where, data) {
+	const cleanData = Object.fromEntries(
+		Object.entries(data).filter(([, value]) => value !== undefined)
+	);
+	for (let attempt = 0; attempt < 3; attempt += 1) {
+		const existing = await AssessmentPracticalResult.findOne({ where });
+		if (existing) {
+			await existing.update(cleanData);
+			return existing;
+		}
+		try {
+			return await AssessmentPracticalResult.create({ ...where, ...cleanData });
+		} catch (error) {
+			if (!isUniqueConstraintError(error) || attempt === 2) throw error;
+		}
+	}
+	return null;
+}
+
+// Item responses are scoped to an evaluation's (thematic area, module,
+// procedure) so re-evaluating never disturbs checklist item rows belonging
+// to other modules' practical evaluations on the same assessment.
+async function listPracticalScopeItemIds(assessment, moduleId, procedure) {
+	const { PracticalChecklist, PracticalChecklistItem } = require('../models');
+	const scopeChecklists = await PracticalChecklist.findAll({
+		where: {
+			thematic_area_id: assessment.thematic_area_id,
+			procedure,
+			module_id: moduleId ?? null,
+		},
+		attributes: ['id'],
+	});
+	const scopeChecklistIds = scopeChecklists.map((row) => row.id);
+	if (!scopeChecklistIds.length) return [];
+	const scopeItems = await PracticalChecklistItem.findAll({
+		where: { checklist_id: { [Op.in]: scopeChecklistIds } },
+		attributes: ['id'],
+	});
+	return scopeItems.map((row) => row.id);
 }
 
 function assertCanManageAssessmentResults(assessment, actor) {
@@ -393,9 +628,15 @@ async function finalizeAssessment(id, actor) {
 		? postTestScore >= thresholds.post_test
 		: null;
 
-	// Calculate practical pass status based on practical_score (1-5 scale) if available
+	// Practical pass status: when the mentee has module assignments in scope,
+	// every required module's submitted practical result must pass. Otherwise
+	// fall back to the single assessment-level practical result.
+	const practicalEvaluation = await getPracticalEvaluationSummary(assessment);
 	let practicalPassed = null;
-	if (assessment.practical_score !== null && assessment.practical_score !== undefined) {
+	if (practicalEvaluation.mode === 'modules') {
+		practicalPassed = practicalEvaluation.overall === 'passed' ? true
+			: practicalEvaluation.overall === 'pending' ? null : false;
+	} else if (assessment.practical_score !== null && assessment.practical_score !== undefined) {
 		practicalPassed = assessment.practical_score >= thresholds.practical;
 	} else {
 		// Fallback to checklist-based calculation if no practical_score
@@ -719,6 +960,16 @@ async function setPracticalResult(id, payload, actor) {
 		throw new AppError('Only draft or in-review assessments can be updated.', 400, 'INVALID_STATUS');
 	}
 
+	// This legacy endpoint writes only the single assessment-level practical
+	// fields. Once structured per-module practical results exist — or the
+	// mentee has module assignments in scope — practical evaluation must go
+	// through the checklist endpoint so the per-module results and the
+	// assessment mirror cannot silently contradict each other.
+	const practicalEvaluation = await getPracticalEvaluationSummary(assessment);
+	if (practicalEvaluation.mode === 'modules' || practicalEvaluation.results.length > 0) {
+		throw new AppError('This assessment uses per-module practical evaluations. Submit practical evaluations via the practical-evaluation endpoint instead.', 409, 'MODULE_SCOPED_PRACTICAL');
+	}
+
 	const { practical_score, assessment_date, practical_feedback } = payload;
 
 	// Validate practical score (1-5 scale)
@@ -864,11 +1115,22 @@ async function getCertificateEligibility(assessmentId, actor) {
 	const postTestCompleted = postTestScore !== null && postTestScore !== undefined;
 	const postTestStatus = !postTestCompleted ? 'pending' : postTestScore >= thresholds.post_test ? 'passed' : 'failed';
 
-	// Eligibility requires a recorded practical result, not checklist-only scores.
-	const practicalCompleted = assessment.practical_score !== null && assessment.practical_score !== undefined;
-	const practicalStatus = !practicalCompleted
-		? 'pending'
-		: assessment.practical_score >= thresholds.practical ? 'passed' : 'failed';
+	// Eligibility requires a recorded practical result for every module the
+	// mentee is assigned in this thematic area. Per-module results live in
+	// assessment_practical_results; when the mentee has no module grants in
+	// scope, fall back to the legacy single assessment-level practical result.
+	const practicalEvaluation = await getPracticalEvaluationSummary(assessment);
+	let practicalCompleted;
+	let practicalStatus;
+	if (practicalEvaluation.mode === 'modules') {
+		practicalCompleted = practicalEvaluation.overall !== 'pending';
+		practicalStatus = practicalEvaluation.overall;
+	} else {
+		practicalCompleted = assessment.practical_score !== null && assessment.practical_score !== undefined;
+		practicalStatus = !practicalCompleted
+			? 'pending'
+			: assessment.practical_score >= thresholds.practical ? 'passed' : 'failed';
+	}
 
 	// Prerequisites
 	const prerequisitesMet = assessment.prerequisites_met;
@@ -888,9 +1150,17 @@ async function getCertificateEligibility(assessmentId, actor) {
 	if (!prerequisitesMet) unmetRequirements.push('Prerequisites are not met.');
 	if (!lifecycleReady) unmetRequirements.push('Assessment must be finalized or reviewed.');
 	if (postTestStatus === 'failed') unmetRequirements.push('Post-test score is below the required minimum.');
-	if (practicalStatus === 'failed') unmetRequirements.push('Practical score is below the required minimum.');
+	if (practicalStatus === 'failed') {
+		unmetRequirements.push(practicalEvaluation.mode === 'modules'
+			? 'Practical assessment failed for one or more required modules.'
+			: 'Practical score is below the required minimum.');
+	}
 	if (postTestStatus === 'pending') unmetRequirements.push('Post-test assessment is incomplete.');
-	if (practicalStatus === 'pending') unmetRequirements.push('Practical assessment is incomplete.');
+	if (practicalStatus === 'pending') {
+		unmetRequirements.push(practicalEvaluation.mode === 'modules'
+			? 'Practical assessments are incomplete for one or more required modules.'
+			: 'Practical assessment is incomplete.');
+	}
 
 	const preTestComponent = {
 		score: preTestScore,
@@ -907,6 +1177,16 @@ async function getCertificateEligibility(assessmentId, actor) {
 		required_for_certificate: true,
 		exam_result: examResults.post_test,
 	};
+	// The module association is derived through the checklist used for the
+	// practical evaluation; it is not duplicated on the assessment.
+	let practicalModuleId = null;
+	if (assessment.practical_checklist_id) {
+		const { PracticalChecklist } = require('../models');
+		const usedChecklist = await PracticalChecklist.findByPk(assessment.practical_checklist_id, {
+			attributes: ['module_id'],
+		});
+		practicalModuleId = usedChecklist?.module_id ?? null;
+	}
 	const practicalComponent = {
 		score: assessment.practical_score,
 		minimum_score: thresholds.practical,
@@ -914,6 +1194,9 @@ async function getCertificateEligibility(assessmentId, actor) {
 		required_for_certificate: true,
 		checklist_id: assessment.practical_checklist_id ?? null,
 		checklist_version: assessment.practical_checklist_version ?? null,
+		module_id: practicalModuleId,
+		// Per-module breakdown when the mentee has module assignments in scope.
+		modules: practicalEvaluation.mode === 'modules' ? practicalEvaluation.required_modules : [],
 	};
 
 	return {
@@ -937,7 +1220,7 @@ async function getCertificateEligibility(assessmentId, actor) {
 // Practical assessment: versioned checklist templates + mentor evaluation
 // ---------------------------------------------------------------------------
 
-async function getApplicablePracticalChecklists(assessmentId, actor, { procedure } = {}) {
+async function getApplicablePracticalChecklists(assessmentId, actor, { procedure, module_id } = {}) {
 	const assessment = await repository.findById(assessmentId);
 	if (!assessment) throw new AppError('Assessment was not found.', 404, 'ASSESSMENT_NOT_FOUND');
 
@@ -958,6 +1241,7 @@ async function getApplicablePracticalChecklists(assessmentId, actor, { procedure
 		thematic_area_id: assessment.thematic_area_id,
 		status: 'published',
 	};
+	if (module_id !== undefined && module_id !== null) where.module_id = module_id;
 	const checklists = await PracticalChecklist.findAll({
 		where,
 		include: [{
@@ -975,10 +1259,10 @@ async function getApplicablePracticalChecklists(assessmentId, actor, { procedure
 			String(checklist.procedure).toLowerCase().includes(needle)
 			|| String(checklist.title).toLowerCase().includes(needle));
 	}
-	// Only the newest published version per procedure is applicable.
+	// Only the newest published version per module + procedure is applicable.
 	const latestByProcedure = new Map();
 	for (const checklist of filtered) {
-		const key = String(checklist.procedure).toLowerCase();
+		const key = `${checklist.module_id ?? 'none'}::${String(checklist.procedure).toLowerCase()}`;
 		const existing = latestByProcedure.get(key);
 		if (!existing || Number(checklist.version) > Number(existing.version)) {
 			latestByProcedure.set(key, checklist);
@@ -992,6 +1276,7 @@ async function getApplicablePracticalChecklists(assessmentId, actor, { procedure
 			return {
 				id: value.id,
 				thematic_area_id: value.thematic_area_id,
+				module_id: value.module_id ?? null,
 				procedure: value.procedure,
 				title: value.title,
 				description: value.description,
@@ -1023,7 +1308,7 @@ async function submitPracticalEvaluation(assessmentId, payload, actor) {
 	}
 
 	const { PracticalChecklist, PracticalChecklistItem } = require('../models');
-	const { checklist_id, responses = [], practical_score, practical_feedback, submit = false } = payload || {};
+	const { checklist_id, responses = [], practical_score, practical_feedback, submit = false, module_id } = payload || {};
 	if (!checklist_id) throw new AppError('checklist_id is required.', 400, 'VALIDATION_ERROR');
 
 	const checklist = await PracticalChecklist.findByPk(checklist_id, {
@@ -1035,6 +1320,41 @@ async function submitPracticalEvaluation(assessmentId, payload, actor) {
 	}
 	if (Number(checklist.thematic_area_id) !== Number(assessment.thematic_area_id)) {
 		throw new AppError('The checklist does not belong to this assessment thematic area.', 400, 'CHECKLIST_SCOPE_MISMATCH');
+	}
+	// Module-scoped checklists must be evaluated against the module they
+	// belong to; legacy module-less checklists reject an explicit module_id.
+	if (checklist.module_id != null) {
+		if (module_id === undefined || module_id === null) {
+			throw new AppError('module_id is required when the checklist is scoped to a learning module.', 400, 'VALIDATION_ERROR');
+		}
+		if (Number(module_id) !== Number(checklist.module_id)) {
+			throw new AppError('The checklist does not belong to the specified learning module.', 400, 'MODULE_SCOPE_MISMATCH');
+		}
+	} else if (module_id !== undefined && module_id !== null) {
+		throw new AppError('The checklist is not assigned to a learning module.', 400, 'MODULE_SCOPE_MISMATCH');
+	}
+
+	// Module-scoped evaluations require server-verified authorization: the
+	// mentee must hold an active learning-module grant for the checklist's
+	// module in the assessment's cycle, and the evaluating mentor must have
+	// module access. The client-supplied module_id is only a consistency
+	// check and is never proof of assignment.
+	if (checklist.module_id != null) {
+		const moduleGrant = await learningRepository.hasActiveModuleAssignment({
+			menteeId: assessment.mentee_id,
+			moduleId: checklist.module_id,
+			cycleId: assessment.cycle_id,
+		});
+		if (!moduleGrant) {
+			throw new AppError('The mentee does not have an active assignment for this learning module.', 403, 'MODULE_NOT_ASSIGNED');
+		}
+		const mentorHasModuleAccess = await learningRepository.hasModuleMentorAccess({
+			mentorId: actor.id,
+			moduleId: checklist.module_id,
+		});
+		if (!mentorHasModuleAccess) {
+			throw new AppError('You do not have access to evaluate practical assessments for this learning module.', 403, 'MODULE_ACCESS_DENIED');
+		}
 	}
 
 	const templateItems = checklist.items || [];
@@ -1089,14 +1409,52 @@ async function submitPracticalEvaluation(assessmentId, payload, actor) {
 		};
 	}
 
+	const scopeItemIds = await listPracticalScopeItemIds(assessment, checklist.module_id, checklist.procedure);
+
+	// Per-module pass state: explicit practical_score uses the configured
+	// threshold; otherwise fall back to the required-item rule (all required
+	// items scored >= 3), matching the legacy checklist-based calculation.
+	const itemBasedPassed = calculatePracticalPass(templateItems.map((item) => ({
+		required: Boolean(item.is_required),
+		score: responseByItem.get(Number(item.id))?.score ?? null,
+	})));
+	const resultPassed = practical_score !== undefined && practical_score !== null
+		? practicalUpdate.practical_passed ?? null
+		: itemBasedPassed;
+
+	const resultWhere = {
+		assessment_id: assessmentId,
+		module_id: checklist.module_id ?? null,
+		procedure: checklist.procedure,
+	};
+	const resultData = {
+		practical_checklist_id: checklist.id,
+		practical_checklist_version: checklist.version,
+		practical_score: practical_score !== undefined && practical_score !== null
+			? Number(practical_score)
+			: undefined,
+		// Draft saves without an explicit score preserve the stored pass
+		// state; submits always record the freshly computed value (null
+		// means incomplete scoring and keeps the scope pending).
+		practical_passed: submit || (practical_score !== undefined && practical_score !== null)
+			? resultPassed
+			: undefined,
+		status: submit ? 'submitted' : undefined,
+		evaluated_by: actor.id,
+		evaluated_at: new Date(),
+		submitted_at: submit ? new Date() : undefined,
+		updated_at: new Date(),
+	};
+
 	await sequelize.transaction(async (transaction) => {
-		// Template-based responses are replaced wholesale so re-saving a draft
-		// or switching checklist versions never duplicates rows. Legacy
-		// free-form rows (checklist_item_id IS NULL) are preserved.
+		// Template-based responses for this evaluation scope are replaced
+		// wholesale so re-saving a draft or switching checklist versions never
+		// duplicates rows. Rows for other modules and legacy free-form rows
+		// (checklist_item_id IS NULL) are preserved.
 		await AssessmentChecklistItem.destroy({
 			where: {
 				assessment_id: assessmentId,
-				checklist_item_id: { [Op.ne]: null },
+				checklist_item_id: { [Op.in]: scopeItemIds.length ? scopeItemIds : [0] },
 			},
 			transaction,
 		});
@@ -1121,7 +1479,15 @@ async function submitPracticalEvaluation(assessmentId, payload, actor) {
 			...practicalUpdate,
 			updated_by: actor.id,
 		}, { where: { id: assessmentId }, transaction });
+
 	});
+
+	// Independent per-module practical result. Uniqueness is
+	// (assessment_id, module_id, procedure) so evaluating another module
+	// never overwrites this module's result. The upsert runs outside the
+	// item transaction with conflict retry so concurrent evaluations of the
+	// same scope resolve to the existing row instead of a 500.
+	const practicalResultRecord = await upsertPracticalResult(resultWhere, resultData);
 
 	const updated = await repository.findWithIncludes(assessmentId);
 	const detail = toAssessmentDetailResponse(updated);
@@ -1133,9 +1499,64 @@ async function submitPracticalEvaluation(assessmentId, payload, actor) {
 		not_observed: templateItems.filter((item) => responseByItem.get(Number(item.id))?.status === 'not_observed').length,
 		not_applicable: templateItems.filter((item) => responseByItem.get(Number(item.id))?.status === 'not_applicable').length,
 		submitted: Boolean(submit),
+		module_id: checklist.module_id ?? null,
+		result_id: practicalResultRecord?.id ?? null,
+		practical_passed: resultPassed,
 	};
 	detail.practical_evaluation = summary;
 	return detail;
+}
+
+// Deletes one per-module practical result and its scoped checklist item
+// responses. The module returns to pending for certificate eligibility
+// until a new evaluation is submitted.
+async function deletePracticalResult(assessmentId, resultId, actor) {
+	const assessment = await repository.findById(assessmentId);
+	if (!assessment) throw new AppError('Assessment was not found.', 404, 'ASSESSMENT_NOT_FOUND');
+	assertCanManageAssessmentResults(assessment, actor);
+	if (assessment.status !== AssessmentStatus.DRAFT && assessment.status !== AssessmentStatus.IN_REVIEW) {
+		throw new AppError('Only draft or in-review assessments can be updated.', 400, 'INVALID_STATUS');
+	}
+
+	const result = await AssessmentPracticalResult.findOne({
+		where: { id: resultId, assessment_id: assessmentId },
+	});
+	if (!result) throw new AppError('Practical result was not found.', 404, 'PRACTICAL_RESULT_NOT_FOUND');
+
+	const scopeItemIds = await listPracticalScopeItemIds(assessment, result.module_id, result.procedure);
+	await sequelize.transaction(async (transaction) => {
+		await AssessmentChecklistItem.destroy({
+			where: {
+				assessment_id: assessmentId,
+				checklist_item_id: { [Op.in]: scopeItemIds.length ? scopeItemIds : [0] },
+			},
+			transaction,
+		});
+		await result.destroy({ transaction });
+	});
+
+	const updated = await repository.findWithIncludes(assessmentId);
+	return toAssessmentDetailResponse(updated);
+}
+
+// Deletes a draft assessment and all of its child records (criteria scores,
+// checklist items, evidence, practical results). Finalized or reviewed
+// assessments are certificate-eligibility history and cannot be deleted.
+async function deleteAssessment(id, actor) {
+	const assessment = await repository.findById(id);
+	if (!assessment) throw new AppError('Assessment was not found.', 404, 'ASSESSMENT_NOT_FOUND');
+	assertCanManageAssessmentResults(assessment, actor);
+	if (assessment.status !== AssessmentStatus.DRAFT) {
+		throw new AppError('Only draft assessments can be deleted. Finalized or reviewed assessments are part of the certificate record.', 409, 'ASSESSMENT_NOT_DELETABLE');
+	}
+	await sequelize.transaction(async (transaction) => {
+		await AssessmentPracticalResult.destroy({ where: { assessment_id: id }, transaction });
+		await AssessmentChecklistItem.destroy({ where: { assessment_id: id }, transaction });
+		await AssessmentCriteriaScore.destroy({ where: { assessment_id: id }, transaction });
+		await AssessmentEvidence.destroy({ where: { assessment_id: id }, transaction });
+		await repository.destroy(id, { transaction });
+	});
+	return { id: Number(id), deleted: true };
 }
 
 module.exports = {
@@ -1154,4 +1575,6 @@ module.exports = {
 	getCertificateEligibility,
 	getApplicablePracticalChecklists,
 	submitPracticalEvaluation,
+	deletePracticalResult,
+	deleteAssessment,
 };

@@ -45,6 +45,9 @@ router.use(authenticate);
  *         name: thematic_area_id
  *         schema: { type: integer }
  *       - in: query
+ *         name: module_id
+ *         schema: { type: integer }
+ *       - in: query
  *         name: procedure
  *         schema: { type: string }
  *       - in: query
@@ -69,7 +72,7 @@ router.get('/', listChecklistsValidation, validateRequest, controller.list);
  * /api/v1/practical-checklists:
  *   post:
  *     summary: Create a practical checklist
- *     description: Creates a draft practical checklist template for a thematic area and procedure. System Admin only. A new version number is assigned automatically per thematic area + procedure scope.
+ *     description: Creates a draft practical checklist template for a thematic area, learning module, and procedure. System Admin only. A new version number is assigned automatically per thematic area + module + procedure scope.
  *     tags: [Practical Checklists]
  *     security:
  *       - bearerAuth: []
@@ -79,9 +82,10 @@ router.get('/', listChecklistsValidation, validateRequest, controller.list);
  *         application/json:
  *           schema:
  *             type: object
- *             required: [thematic_area_id, procedure, title]
+ *             required: [thematic_area_id, module_id, procedure, title]
  *             properties:
  *               thematic_area_id: { type: integer }
+ *               module_id: { type: integer, description: 'Learning module this checklist assesses. Must belong to the thematic area.' }
  *               procedure: { type: string, description: 'Clinical procedure or practical skill this checklist evaluates.' }
  *               title: { type: string }
  *               description: { type: string }
@@ -153,6 +157,8 @@ router.get('/:id', checklistIdValidation, validateRequest, controller.getById);
  *           schema:
  *             type: object
  *             properties:
+ *               thematic_area_id: { type: integer }
+ *               module_id: { type: integer }
  *               procedure: { type: string }
  *               title: { type: string }
  *               description: { type: string }
@@ -186,7 +192,7 @@ router.patch('/:id', updateChecklistValidation, validateRequest, controller.upda
  * /api/v1/practical-checklists/{id}/publish:
  *   post:
  *     summary: Publish a practical checklist
- *     description: Publishes a draft checklist and archives any previously published version of the same thematic area + procedure. The checklist must contain at least one item and one required item. System Admin only.
+ *     description: Publishes a draft checklist and archives any previously published version of the same thematic area + module + procedure. The checklist must contain at least one item and one required item. System Admin only.
  *     tags: [Practical Checklists]
  *     security:
  *       - bearerAuth: []
@@ -236,5 +242,33 @@ router.post('/:id/publish', publishChecklistValidation, validateRequest, control
  *         description: Checklist not found
  */
 router.post('/:id/archive', archiveChecklistValidation, validateRequest, controller.archive);
+
+/**
+ * @openapi
+ * /api/v1/practical-checklists/{id}:
+ *   delete:
+ *     summary: Delete a practical checklist draft
+ *     description: Permanently deletes a draft checklist and its items. Only drafts can be deleted — published or archived checklists must be archived instead to preserve evaluation history. System Admin only.
+ *     tags: [Practical Checklists]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: integer }
+ *     responses:
+ *       200:
+ *         description: Checklist deleted
+ *       401:
+ *         description: Authentication required
+ *       403:
+ *         description: Only system administrators can manage checklists
+ *       404:
+ *         description: Checklist not found
+ *       409:
+ *         description: Checklist is not a draft
+ */
+router.delete('/:id', checklistIdValidation, validateRequest, controller.remove);
 
 module.exports = router;
