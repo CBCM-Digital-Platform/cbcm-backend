@@ -1,5 +1,5 @@
 const { Op } = require('sequelize');
-const { Exam, ExamQuestionSet, ExamQuestion, ExamOption, ExamAnswerKey, ExamAttempt, ExamResult, ThematicArea, MentorshipCycle, CycleThematicArea, CycleFacility, Assignment, ExamSubmission, ExamSubmissionAnswer, ExamSubmissionResult, ExamPostTestAccessGrant } = require('../models');
+const { Exam, ExamQuestionSet, ExamQuestion, ExamOption, ExamAnswerKey, ExamAttempt, ExamResult, ExamAttemptSession, ThematicArea, MentorshipCycle, CycleThematicArea, CycleFacility, Assignment, ExamSubmission, ExamSubmissionAnswer, ExamSubmissionResult, ExamPostTestAccessGrant } = require('../models');
 
 function findThematicArea(id, options = {}) {
 	return ThematicArea.findByPk(id, options);
@@ -50,6 +50,20 @@ async function findQuestionSetForAnswerKey({ examId, stage }, transaction) {
 	});
 }
 
+function findQuestionSetById(id, transaction, lock = false) {
+	return ExamQuestionSet.findByPk(id, {
+		transaction,
+		...(lock ? { lock: transaction?.LOCK?.UPDATE } : {}),
+	});
+}
+
+function countActiveAttemptsForQuestionSet(questionSetId, transaction) {
+	return ExamAttemptSession.count({
+		where: { question_set_id: questionSetId, status: 'IN_PROGRESS' },
+		transaction,
+	});
+}
+
 async function replaceAnswerKeys(questionSetId, rows, transaction) {
 	const existingRows = await ExamAnswerKey.findAll({ where: { question_set_id: questionSetId }, transaction, lock: transaction?.LOCK?.UPDATE });
 	const existingByQuestion = new Map(existingRows.map((row) => [Number(row.question_id), row]));
@@ -85,13 +99,14 @@ async function findExamDeletionState(examId, transaction) {
 		attributes: ['id'], transaction,
 	});
 	const examIds = relatedExams.map((record) => Number(record.id));
-	const [submissionCount, resultCount, attemptCount, legacyResultCount] = await Promise.all([
+	const [submissionCount, resultCount, attemptCount, legacyResultCount, timedAttemptCount] = await Promise.all([
 		ExamSubmission.count({ where: { exam_id: { [Op.in]: examIds } }, transaction }),
 		ExamSubmissionResult.count({ where: { exam_id: { [Op.in]: examIds } }, transaction }),
 		ExamAttempt.count({ where: { exam_id: { [Op.in]: examIds } }, transaction }),
 		ExamResult.count({ where: { exam_id: { [Op.in]: examIds } }, transaction }),
+		ExamAttemptSession.count({ where: { exam_id: { [Op.in]: examIds } }, transaction }),
 	]);
-	return { exam, examIds, submissionCount, resultCount, attemptCount, legacyResultCount, legacyAliasCount: Math.max(0, examIds.length - 1) };
+	return { exam, examIds, submissionCount, resultCount, attemptCount, legacyResultCount, timedAttemptCount, legacyAliasCount: Math.max(0, examIds.length - 1) };
 }
 
 async function deleteExamTree(examId, transaction) {
@@ -149,7 +164,7 @@ function findExams({ facilityId } = {}) {
 		where: { canonical_exam_id: null },
 		attributes: ['id', 'title', 'description', 'cycle_id', 'thematic_area_id'],
 		include: [cycleScopeInclude(facilityId), { model: ThematicArea, as: 'thematicArea', attributes: ['id', 'code', 'name'] }, {
-			model: ExamQuestionSet, as: 'questionSets', attributes: ['id', 'stage', 'version', 'total_questions', 'total_marks', 'is_published', 'is_authorized'],
+			model: ExamQuestionSet, as: 'questionSets', attributes: ['id', 'stage', 'version', 'total_questions', 'total_marks', 'duration_minutes', 'is_published', 'is_authorized'],
 		}],
 		order: [['created_at', 'DESC'], ['id', 'DESC']],
 	});
@@ -198,7 +213,7 @@ async function findExamDetailsById(id, { facilityId } = {}) {
 		where: { id: canonicalExamId, canonical_exam_id: null },
 		attributes: ['id', 'title', 'description', 'cycle_id', 'thematic_area_id'],
 		include: [cycleScopeInclude(facilityId), { model: ThematicArea, as: 'thematicArea', attributes: ['id', 'code', 'name'] }, {
-			model: ExamQuestionSet, as: 'questionSets', attributes: ['id', 'stage', 'version', 'total_questions', 'total_marks', 'is_published', 'is_authorized'],
+			model: ExamQuestionSet, as: 'questionSets', attributes: ['id', 'stage', 'version', 'total_questions', 'total_marks', 'duration_minutes', 'is_published', 'is_authorized'],
 			include: [{ model: ExamQuestion, as: 'questions', attributes: ['id', 'question_text', 'question_type', 'marks', 'order_number'], include: [{ model: ExamOption, as: 'options', attributes: ['id', 'option_label', 'option_text'] }] }],
 		}],
 		order: [[{ model: ExamQuestionSet, as: 'questionSets' }, 'stage', 'ASC'], [{ model: ExamQuestionSet, as: 'questionSets' }, 'version', 'DESC'], [{ model: ExamQuestionSet, as: 'questionSets' }, { model: ExamQuestion, as: 'questions' }, 'order_number', 'ASC']],
@@ -343,6 +358,8 @@ module.exports = {
 	createOptions,
 	createAnswerKey,
 	findQuestionSetForAnswerKey,
+	findQuestionSetById,
+	countActiveAttemptsForQuestionSet,
 	replaceAnswerKeys,
 	findExamById,
 	findExamDeletionState,

@@ -66,7 +66,14 @@ async function updateAnswerKey({ examId, stage, actor, answers }) {
 		seen.add(questionId);
 		return { question_set_id: set.id, question_id: questionId, correct_option_id: optionId, created_by: actor.id, updated_by: actor.id };
 	});
-	await sequelize.transaction((transaction) => repository.replaceAnswerKeys(set.id, records, transaction));
+	await sequelize.transaction(async (transaction) => {
+		const lockedSet = await repository.findQuestionSetById(set.id, transaction, true);
+		if (!lockedSet) throw new AppError('Question set was not found for this Exam stage.', 404, 'EXAM_QUESTION_SET_NOT_FOUND');
+		if (await repository.countActiveAttemptsForQuestionSet(set.id, transaction)) {
+			throw new AppError('The Answer Key cannot be changed while examination attempts are in progress.', 409, 'EXAM_ATTEMPTS_IN_PROGRESS');
+		}
+		await repository.replaceAnswerKeys(set.id, records, transaction);
+	});
 	return getAnswerKey({ examId, stage, actor });
 }
 

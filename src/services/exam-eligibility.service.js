@@ -131,11 +131,11 @@ async function getPostTestReadiness({ actor, exam, transaction }) {
 	};
 }
 
-async function assertExamEligibility({ actor, exam, stage }) {
-	const scope = await assertMenteeExamScope({ actor, exam });
+async function assertExamEligibility({ actor, exam, stage, transaction }) {
+	const scope = await assertMenteeExamScope({ actor, exam, transaction });
 	if (stage !== 'POST_TEST') return scope;
 
-	const readiness = await getPostTestReadiness({ actor, exam });
+	const readiness = await getPostTestReadiness({ actor, exam, transaction });
 	if (!readiness.preTestSubmitted) {
 		throw new AppError('Complete the PRE_TEST before taking the POST_TEST.', 409, 'PRETEST_REQUIRED');
 	}

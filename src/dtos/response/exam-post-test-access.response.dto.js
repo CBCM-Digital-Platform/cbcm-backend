@@ -6,6 +6,12 @@ function toPostTestAccessStatus(status) {
 		cycleId: status.cycleId,
 		thematicAreaId: status.thematicAreaId,
 		preTestSubmitted: status.preTestSubmitted,
+		postTestSubmitted: status.postTestSubmitted,
+		postTestScore: status.postTestScore ? {
+			earnedMarks: status.postTestScore.earnedMarks,
+			totalMarks: status.postTestScore.totalMarks,
+			percentage: status.postTestScore.percentage,
+		} : null,
 		requiredModules: {
 			complete: status.requiredModules.complete,
 			requiredModuleCount: status.requiredModules.requiredModuleCount,

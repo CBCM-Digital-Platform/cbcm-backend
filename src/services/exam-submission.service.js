@@ -15,21 +15,30 @@ function alreadySubmitted(error) {
 	return error?.name === 'SequelizeUniqueConstraintError';
 }
 
-function validateAnswers(exam, answers) {
+function validateAnswers(exam, answers, { requireAll = true } = {}) {
 	const questions = exam.questions || [];
 	const questionMap = new Map(questions.map((question) => [Number(question.id), question]));
 	if (!questions.length) throw new AppError('The examination has no questions.', 400, 'EXAM_INVALID');
 	if (questions.reduce((total, question) => total + Number(question.marks || 0), 0) <= 0) {
 		throw new AppError('The examination total marks must be greater than zero.', 400, 'EXAM_INVALID');
 	}
-	if (answers.length !== questions.length) {
+	if (!Array.isArray(answers)) throw new AppError('Answers must be an array.', 400, 'VALIDATION_ERROR');
+	if (requireAll && answers.length !== questions.length) {
 		throw new AppError('An answer is required for every examination question.', 400, 'VALIDATION_ERROR');
+	}
+	if (!requireAll && answers.length > questions.length) {
+		throw new AppError('The number of answers exceeds the examination question count.', 400, 'VALIDATION_ERROR');
 	}
 
 	let earnedMarks = 0;
+	const answeredQuestions = new Set();
 	for (const answer of answers) {
 		const question = questionMap.get(Number(answer.questionId));
 		if (!question) throw new AppError('Every answer must reference a question in this examination.', 400, 'VALIDATION_ERROR');
+		if (answeredQuestions.has(Number(question.id))) {
+			throw new AppError('Each question may only be answered once.', 400, 'VALIDATION_ERROR');
+		}
+		answeredQuestions.add(Number(question.id));
 		const option = (question.options || []).find((candidate) => Number(candidate.id) === Number(answer.optionId));
 		if (!option) throw new AppError('Every selected option must belong to its question.', 400, 'VALIDATION_ERROR');
 		if (Number(question.answerKey?.correct_option_id) === Number(option.id)) earnedMarks += Number(question.marks || 0);

@@ -1,8 +1,9 @@
 const service = require('../services/exam-import.service');
-const questionsService = require('../services/exam-questions.service');
 const publicationService = require('../services/exam-publication.service');
 const managementService = require('../services/exam-management.service');
 const submissionService = require('../services/exam-submission.service');
+const attemptsService = require('../services/exam-attempts.service');
+const postTestReviewService = require('../services/exam-post-test-review.service');
 const answerKeyService = require('../services/exam-answer-key.service');
 const postTestAccessService = require('../services/exam-post-test-access.service');
 const { toPostTestAccessStatus, toPostTestAccessGrant } = require('../dtos/response/exam-post-test-access.response.dto');
@@ -24,7 +25,7 @@ async function importCsv(req, res) {
 
 async function getQuestions(req, res) {
 	try {
-		const data = await questionsService.getExamQuestions({ actor: req.user, query: req.examQuery });
+		const data = await attemptsService.getAttemptQuestions({ actor: req.user, attemptId: req.examQuestionQuery.attemptId });
 		return successResponse(res, 200, data);
 	} catch (error) {
 		return controllerError(res, error, 'Unable to retrieve examination questions.');
@@ -49,6 +50,91 @@ async function authorize(req, res) {
 	}
 }
 
+async function configureDuration(req, res) {
+	try {
+		const data = await attemptsService.configureDuration({
+			examId: req.params.examId,
+			questionSetId: req.params.questionSetId,
+			durationMinutes: req.examDuration.durationMinutes,
+			actor: req.user,
+			createOnly: req.method === 'POST',
+		});
+		return successResponse(res, req.method === 'POST' ? 201 : 200, data);
+	} catch (error) {
+		return controllerError(res, error, 'Unable to configure the examination duration.');
+	}
+}
+
+async function startAttempt(req, res) {
+	try {
+		const data = await attemptsService.startAttempt({
+			examId: req.params.examId,
+			stage: req.examStart.stage,
+			actor: req.user,
+		});
+		const created = Boolean(data.created);
+		delete data.created;
+		return successResponse(res, created ? 201 : 200, data);
+	} catch (error) {
+		return controllerError(res, error, 'Unable to start the examination attempt.');
+	}
+}
+
+async function getAttempt(req, res) {
+	try {
+		const data = await attemptsService.getAttempt({
+			examId: req.params.examId,
+			attemptId: req.params.attemptId,
+			actor: req.user,
+		});
+		return successResponse(res, 200, data);
+	} catch (error) {
+		return controllerError(res, error, 'Unable to retrieve the examination attempt.');
+	}
+}
+
+async function getAttemptStatus(req, res) {
+	try {
+		const data = await attemptsService.getAttemptStatus({
+			examId: req.params.examId,
+			attemptId: req.params.attemptId,
+			actor: req.user,
+		});
+		return successResponse(res, 200, data);
+	} catch (error) {
+		return controllerError(res, error, 'Unable to retrieve examination attempt status.');
+	}
+}
+
+async function saveAttemptAnswer(req, res) {
+	try {
+		const data = await attemptsService.saveAnswer({
+			examId: req.params.examId,
+			attemptId: req.params.attemptId,
+			questionId: req.params.questionId,
+			optionId: req.examAnswer.optionId,
+			expectedRevision: req.examAnswer.expectedRevision,
+			actor: req.user,
+		});
+		return successResponse(res, 200, data);
+	} catch (error) {
+		return controllerError(res, error, 'Unable to save the examination answer.');
+	}
+}
+
+async function submitAttempt(req, res) {
+	try {
+		const data = await attemptsService.submitAttempt({
+			examId: req.params.examId,
+			attemptId: req.params.attemptId ?? req.attemptSubmission?.attemptId,
+			actor: req.user,
+		});
+		return successResponse(res, 201, data);
+	} catch (error) {
+		return controllerError(res, error, 'Unable to submit the examination attempt.');
+	}
+}
+
 async function list(req, res) {
 	try { return successResponse(res, 200, await managementService.listExams(req.user)); }
 	catch (error) { return controllerError(res, error, 'Unable to list Exams.'); }
@@ -64,16 +150,21 @@ async function remove(req, res) {
 	catch (error) { return controllerError(res, error, 'Unable to delete the Exam.'); }
 }
 
-async function submit(req, res) {
-	try {
-		return successResponse(res, 201, await submissionService.submitExam({ examId: req.params.examId, actor: req.user, submission: req.examSubmission }));
-	} catch (error) { return controllerError(res, error, 'Unable to submit the examination.'); }
-}
-
 async function myResults(req, res) {
 	try {
 		return successResponse(res, 200, await submissionService.getMyResults({ examId: req.params.examId, actor: req.user }));
 	} catch (error) { return controllerError(res, error, 'Unable to retrieve examination results.'); }
+}
+
+async function postTestReview(req, res) {
+	try {
+		return successResponse(res, 200, await postTestReviewService.getPostTestReview({
+			examId: req.params.examId,
+			actor: req.user,
+		}));
+	} catch (error) {
+		return controllerError(res, error, 'Unable to retrieve the POST_TEST answer review.');
+	}
 }
 
 async function answerKey(req, res) {
@@ -113,6 +204,8 @@ async function grantPostTestAccess(req, res) {
 }
 
 module.exports = {
-	importCsv, getQuestions, publish, authorize, list, get, remove, submit, myResults,
+	importCsv, getQuestions, publish, authorize, list, get, remove, myResults,
 	answerKey, updateAnswerKey, postTestAccessStatus, grantPostTestAccess,
+	configureDuration, startAttempt, getAttempt, getAttemptStatus, saveAttemptAnswer, submitAttempt,
+	postTestReview,
 };

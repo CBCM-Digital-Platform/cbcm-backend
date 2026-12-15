@@ -3,6 +3,7 @@
 const { sequelize } = require('../models');
 const { Op } = require('sequelize');
 const AppError = require('../errors/app-error');
+const Role = require('../enums/role.enum');
 const { canAccessFacility, canAccessUser } = require('../constants/roles.constants');
 const repository = require('../repositories/progress.repository');
 
@@ -187,21 +188,27 @@ async function getProgressSummary({ facilityId, cycleId, thematicAreaId }, actor
 }
 
 async function getMenteeCompetencyBreakdown(menteeId, actor) {
-	const { User } = require('../models');
-	const mentee = await User.findByPk(menteeId);
-	if (!mentee) throw new AppError('Mentee was not found.', 404, 'MENTEE_NOT_FOUND');
-
-	// Enforce scope
-	if (actor) {
-		if (actor.role === 'mentee' && actor.id !== menteeId) {
-			throw new AppError('You can only view your own competency breakdown.', 403, 'FORBIDDEN');
-		}
-		if (actor.role === 'facility_admin' && !canAccessUser(actor, mentee)) {
-			throw new AppError('You can only view competency breakdown for mentees within your facility.', 403, 'FORBIDDEN');
-		}
+	const role = String(actor?.role || '').trim().toLowerCase();
+	if (![Role.MENTEE, Role.FACILITY_ADMIN].includes(role)) {
+		throw new AppError('Only mentees and Facility Admins can view competency breakdowns.', 403, 'FORBIDDEN');
 	}
 
-	const result = await repository.findMenteeProgressHistory(menteeId);
+	const requestedMenteeId = Number(menteeId);
+	if (role === Role.MENTEE && Number(actor.id) !== requestedMenteeId) {
+		throw new AppError('You can only view your own competency breakdown.', 403, 'FORBIDDEN');
+	}
+
+	const { User } = require('../models');
+	const mentee = await User.findByPk(requestedMenteeId);
+	if (!mentee || String(mentee.role || '').trim().toLowerCase() !== Role.MENTEE) {
+		throw new AppError('Mentee was not found.', 404, 'MENTEE_NOT_FOUND');
+	}
+
+	if (role === Role.FACILITY_ADMIN && !canAccessUser(actor, mentee)) {
+		throw new AppError('Mentee was not found.', 404, 'MENTEE_NOT_FOUND');
+	}
+
+	const result = await repository.findMenteeProgressHistory(requestedMenteeId);
 	const snapshots = getSnapshotRows(result);
 
 	const latestByThematicArea = new Map();
@@ -221,7 +228,7 @@ async function getMenteeCompetencyBreakdown(menteeId, actor) {
 	}));
 
 	return {
-		mentee_id: menteeId,
+		mentee_id: requestedMenteeId,
 		latest_competencies: breakdown,
 	};
 }

@@ -5,6 +5,7 @@ const controller = require('../controllers/progress.controller');
 const authenticate = require('../middlewares/auth/authenticate.middleware');
 const requireRole = require('../middlewares/auth/require-role.middleware');
 const { FACILITY_MANAGEMENT_ROLES } = require('../constants/roles.constants');
+const Role = require('../enums/role.enum');
 const {
 	createSnapshotValidation,
 	snapshotIdValidation,
@@ -289,7 +290,7 @@ router.get('/mentees/:menteeId/knowledge-snapshots', userIdValidation, validateR
  * /api/v1/progress/mentees/{menteeId}/competencies:
  *   get:
  *     summary: Get a mentee's competency breakdown
- *     description: Returns the latest competency scores by thematic area for a specific mentee. Mentees can view their own breakdown; Facility Admins can view breakdown within their facility.
+ *     description: Only mentees (their own breakdown) and Facility Admins (mentees in their facility) may access this endpoint. Mentors and System Admins are denied; the target account must be a mentee.
  *     tags: [Progress]
  *     security:
  *       - bearerAuth: []
@@ -318,19 +319,19 @@ router.get('/mentees/:menteeId/knowledge-snapshots', userIdValidation, validateR
  *             schema:
  *               $ref: '#/components/schemas/ErrorResponse'
  *       403:
- *         description: Scope violation
+ *         description: Caller role is not permitted or a mentee requested another account.
  *         content:
  *           application/json:
  *             schema:
  *               $ref: '#/components/schemas/ErrorResponse'
  *       404:
- *         description: Mentee not found
+ *         description: Target is not a mentee, does not exist, or is outside the Facility Admin's facility.
  *         content:
  *           application/json:
  *             schema:
  *               $ref: '#/components/schemas/ErrorResponse'
  */
-router.get('/mentees/:menteeId/competencies', userIdValidation, validateRequest, controller.getMenteeCompetencyBreakdown);
+router.get('/mentees/:menteeId/competencies', requireRole([Role.MENTEE, Role.FACILITY_ADMIN]), userIdValidation, validateRequest, controller.getMenteeCompetencyBreakdown);
 
 router.get('/trends', trendsValidation, validateRequest, controller.getTrends);
 

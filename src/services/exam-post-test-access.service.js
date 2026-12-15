@@ -55,7 +55,11 @@ async function loadScopedMentee({ examId, menteeId, mentor, transaction }) {
 
 async function getPostTestAccessStatus({ examId, menteeId, actor }) {
 	const { exam, menteeActor } = await loadScopedMentee({ examId, menteeId, mentor: actor });
-	const readiness = await getPostTestReadiness({ actor: menteeActor, exam });
+	const [readiness, submissionResults] = await Promise.all([
+		getPostTestReadiness({ actor: menteeActor, exam }),
+		examsRepository.findMenteeSubmissionResults({ examId: exam.id, menteeId: menteeActor.id }),
+	]);
+	const postTestResult = submissionResults.find((result) => result.stage === 'POST_TEST');
 	return {
 		examId: Number(exam.id),
 		menteeId: Number(menteeActor.id),
@@ -63,6 +67,12 @@ async function getPostTestAccessStatus({ examId, menteeId, actor }) {
 		cycleId: Number(exam.cycle_id),
 		thematicAreaId: Number(exam.thematic_area_id),
 		preTestSubmitted: readiness.preTestSubmitted,
+		postTestSubmitted: Boolean(postTestResult),
+		postTestScore: postTestResult ? {
+			earnedMarks: Number(postTestResult.earned_marks),
+			totalMarks: Number(postTestResult.total_marks),
+			percentage: Number(postTestResult.percentage),
+		} : null,
 		requiredModules: readiness.moduleCompletion,
 		postTestPublished: readiness.postTestPublished,
 		postTestAuthorized: readiness.postTestAuthorized,

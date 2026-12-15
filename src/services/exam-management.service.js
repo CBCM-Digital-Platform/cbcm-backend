@@ -37,7 +37,7 @@ async function deleteExam(examId, actor) {
 		return await sequelize.transaction(async (transaction) => {
 			const state = await repository.findExamDeletionState(examId, transaction);
 			if (!state) throw new AppError('Exam was not found.', 404, 'EXAM_NOT_FOUND');
-			if (state.submissionCount || state.resultCount || state.attemptCount || state.legacyResultCount) {
+			if (state.submissionCount || state.resultCount || state.attemptCount || state.legacyResultCount || state.timedAttemptCount) {
 				throw new AppError('This Exam has submission history and cannot be deleted.', 409, 'EXAM_HAS_SUBMISSIONS');
 			}
 			await repository.deleteExamTree(examId, transaction);
