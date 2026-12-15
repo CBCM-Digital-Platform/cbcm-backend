@@ -1,4 +1,4 @@
-const { sequelize, PracticalChecklist, PracticalChecklistItem, ThematicArea, UploadedFile } = require('../models');
+const { sequelize, PracticalChecklist, PracticalChecklistItem, ThematicArea, UploadedFile, LearningModule } = require('../models');
 const { Op } = require('sequelize');
 const AppError = require('../errors/app-error');
 const { SYSTEM_ADMIN_ROLES } = require('../constants/roles.constants');
@@ -6,6 +6,7 @@ const repository = require('../repositories/practical-checklists.repository');
 
 const CHECKLIST_INCLUDE = [
 	{ model: ThematicArea, as: 'thematicArea', attributes: ['id', 'code', 'name'], required: false },
+	{ model: LearningModule, as: 'module', attributes: ['id', 'title', 'thematic_area_id', 'status'], required: false },
 	{ model: UploadedFile, as: 'referenceFile', attributes: ['id', 'original_name', 'mime_type'], required: false },
 ];
 
@@ -22,6 +23,8 @@ function serializeChecklist(checklist, { includeItems = true } = {}) {
 		id: value.id,
 		thematic_area_id: value.thematic_area_id,
 		thematic_area: value.thematicArea || null,
+		module_id: value.module_id ?? null,
+		module: value.module || null,
 		procedure: value.procedure,
 		title: value.title,
 		description: value.description,
@@ -71,15 +74,24 @@ async function assertThematicArea(thematicAreaId) {
 	if (!area) throw new AppError('Thematic area not found.', 404, 'THEMATIC_AREA_NOT_FOUND');
 }
 
+async function assertModule(moduleId, thematicAreaId) {
+	const module = await LearningModule.findByPk(moduleId, { attributes: ['id', 'thematic_area_id'] });
+	if (!module) throw new AppError('Learning module not found.', 404, 'MODULE_NOT_FOUND');
+	if (module.thematic_area_id != null && Number(module.thematic_area_id) !== Number(thematicAreaId)) {
+		throw new AppError('The learning module does not belong to this thematic area.', 400, 'MODULE_SCOPE_MISMATCH');
+	}
+}
+
 async function assertReferenceFile(fileId) {
 	if (fileId === undefined || fileId === null) return;
 	const file = await UploadedFile.findByPk(fileId, { attributes: ['id'] });
 	if (!file) throw new AppError('Reference file not found.', 404, 'FILE_NOT_FOUND');
 }
 
-async function listChecklists({ thematic_area_id, procedure, status, page = 1, limit = 20 } = {}, actor) {
+async function listChecklists({ thematic_area_id, module_id, procedure, status, page = 1, limit = 20 } = {}, actor) {
 	const where = {};
 	if (thematic_area_id) where.thematic_area_id = thematic_area_id;
+	if (module_id !== undefined && module_id !== null) where.module_id = module_id;
 	if (procedure) {
 		where[Op.or] = [
 			{ procedure: { [Op.iLike]: `%${procedure}%` } },
@@ -127,18 +139,21 @@ async function getChecklist(id, actor) {
 
 async function createChecklist(payload, actor) {
 	assertSystemAdmin(actor);
-	const { thematic_area_id, procedure, title, description, reference_file_id, items } = payload;
+	const { thematic_area_id, module_id, procedure, title, description, reference_file_id, items } = payload;
 	if (!thematic_area_id) throw new AppError('thematic_area_id is required.', 400, 'VALIDATION_ERROR');
+	if (!module_id) throw new AppError('module_id is required.', 400, 'VALIDATION_ERROR');
 	if (!procedure || !String(procedure).trim()) throw new AppError('procedure is required.', 400, 'VALIDATION_ERROR');
 	if (!title || !String(title).trim()) throw new AppError('title is required.', 400, 'VALIDATION_ERROR');
 	validateItems(items);
 	await assertThematicArea(thematic_area_id);
+	await assertModule(module_id, thematic_area_id);
 	await assertReferenceFile(reference_file_id);
 
-	const version = await repository.nextVersion(thematic_area_id, String(procedure).trim());
+	const version = await repository.nextVersion(thematic_area_id, module_id, String(procedure).trim());
 	const checklist = await sequelize.transaction(async (transaction) => {
 		const created = await repository.create({
 			thematic_area_id,
+			module_id,
 			procedure: String(procedure).trim(),
 			title: String(title).trim(),
 			description: description || null,
@@ -165,9 +180,20 @@ async function updateChecklist(id, payload, actor) {
 	if (checklist.status !== 'draft') {
 		throw new AppError('Only draft checklists can be edited. Create a new version to change a published checklist.', 409, 'CHECKLIST_NOT_EDITABLE');
 	}
-	const { procedure, title, description, reference_file_id, items, thematic_area_id } = payload;
+	const { procedure, title, description, reference_file_id, items, thematic_area_id, module_id } = payload;
 	validateItems(items);
+	const effectiveThematicAreaId = thematic_area_id !== undefined ? thematic_area_id : checklist.thematic_area_id;
+	const effectiveModuleId = module_id !== undefined ? module_id : checklist.module_id;
 	if (thematic_area_id !== undefined) await assertThematicArea(thematic_area_id);
+	if (module_id !== undefined) {
+		if (module_id === null) {
+			throw new AppError('module_id cannot be cleared once set on a checklist scope.', 400, 'VALIDATION_ERROR');
+		}
+	}
+	if (effectiveModuleId != null
+		&& (module_id !== undefined || thematic_area_id !== undefined)) {
+		await assertModule(effectiveModuleId, effectiveThematicAreaId);
+	}
 	if (reference_file_id !== undefined) await assertReferenceFile(reference_file_id);
 
 	const updateData = { updated_by: actor.id };
@@ -179,6 +205,7 @@ async function updateChecklist(id, payload, actor) {
 	if (description !== undefined) updateData.description = description;
 	if (reference_file_id !== undefined) updateData.reference_file_id = reference_file_id;
 	if (thematic_area_id !== undefined) updateData.thematic_area_id = thematic_area_id;
+	if (module_id !== undefined) updateData.module_id = module_id;
 
 	await sequelize.transaction(async (transaction) => {
 		await repository.update(id, updateData, { transaction });
@@ -215,6 +242,7 @@ async function publishChecklist(id, actor) {
 			{
 				where: {
 					thematic_area_id: checklist.thematic_area_id,
+					module_id: checklist.module_id ?? null,
 					procedure: checklist.procedure,
 					status: 'published',
 					id: { [Op.ne]: id },

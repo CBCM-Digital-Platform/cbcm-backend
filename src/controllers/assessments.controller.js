@@ -103,8 +103,8 @@ async function setPracticalResult(req, res) {
 
 async function getPracticalChecklist(req, res) {
 	try {
-		const { procedure } = matchedData(req, { locations: ['query'] }) || {};
-		return successResponse(res, 200, await service.getApplicablePracticalChecklists(Number(req.params.id), req.user, { procedure }));
+		const { procedure, module_id } = matchedData(req, { locations: ['query'] }) || {};
+		return successResponse(res, 200, await service.getApplicablePracticalChecklists(Number(req.params.id), req.user, { procedure, module_id }));
 	} catch (error) {
 		return controllerError(res, error, 'Unable to load the practical checklist.');
 	}

@@ -3104,6 +3104,74 @@ components:
             evaluated_at: { type: string, format: date-time }
         checklist_id: { type: integer, nullable: true }
         checklist_version: { type: integer, nullable: true }
+        module_id:
+          type: integer
+          nullable: true
+          description: Learning module of the checklist used for the practical evaluation, derived through practical_checklist_id.
+        modules:
+          type: array
+          description: Per-module practical status for every learning module the mentee is assigned in this thematic area. Empty when the mentee has no module assignments (legacy single-result mode).
+          items:
+            type: object
+            properties:
+              module_id: { type: integer }
+              module_title: { type: string, nullable: true }
+              status:
+                type: string
+                enum: [pending, passed, failed]
+                description: passed only when every published checklist procedure in the module has a submitted passing result.
+              procedures:
+                type: array
+                description: Per-procedure practical status within the module (latest published checklist version per procedure).
+                items:
+                  type: object
+                  properties:
+                    procedure: { type: string }
+                    checklist_id: { type: integer }
+                    checklist_version: { type: integer }
+                    result_id: { type: integer, nullable: true }
+                    practical_score: { type: integer, nullable: true }
+                    practical_passed: { type: boolean, nullable: true }
+                    submitted_at: { type: string, format: date-time, nullable: true }
+                    status:
+                      type: string
+                      enum: [pending, passed, failed]
+              result_id: { type: integer, nullable: true }
+              procedure: { type: string, nullable: true }
+              practical_score: { type: integer, nullable: true }
+              practical_passed: { type: boolean, nullable: true }
+              checklist_id: { type: integer, nullable: true }
+              checklist_version: { type: integer, nullable: true }
+              submitted_at: { type: string, format: date-time, nullable: true }
+    AssessmentPracticalResult:
+      type: object
+      description: Independent per-module practical evaluation result stored for an assessment.
+      properties:
+        id: { type: integer }
+        assessment_id: { type: integer }
+        module_id:
+          type: integer
+          nullable: true
+          description: Learning module evaluated; null for legacy module-less checklists.
+        module:
+          type: object
+          nullable: true
+          properties:
+            id: { type: integer }
+            title: { type: string }
+        procedure: { type: string }
+        practical_checklist_id: { type: integer, nullable: true }
+        practical_checklist_version: { type: integer, nullable: true }
+        practical_score: { type: integer, nullable: true }
+        practical_passed: { type: boolean, nullable: true }
+        status:
+          type: string
+          enum: [draft, submitted]
+        evaluated_by: { type: integer, nullable: true }
+        evaluated_at: { type: string, format: date-time, nullable: true }
+        submitted_at: { type: string, format: date-time, nullable: true }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
     CreateGuideRequest:
       type: object
       required:

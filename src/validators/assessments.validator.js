@@ -68,11 +68,13 @@ const reviewAssessmentValidation = [
 const practicalChecklistQueryValidation = [
 	...assessmentIdValidation,
 	query('procedure').optional().trim().isLength({ max: 255 }).withMessage('procedure must be a string up to 255 characters.'),
+	query('module_id').optional().isInt({ min: 1 }).withMessage('module_id must be a positive integer.').toInt(),
 ];
 
 const practicalEvaluationValidation = [
 	...assessmentIdValidation,
 	body('checklist_id').isInt({ min: 1 }).withMessage('checklist_id must be a positive integer.').toInt(),
+	body('module_id').optional({ nullable: true }).isInt({ min: 1 }).withMessage('module_id must be a positive integer.').toInt(),
 	body('responses').optional().isArray().withMessage('responses must be an array.'),
 	body('responses.*.checklist_item_id').isInt({ min: 1 }).withMessage('Each response must reference a checklist_item_id.').toInt(),
 	body('responses.*.status').isIn(['performed_correctly', 'needs_improvement', 'not_observed', 'not_applicable']).withMessage('Response status must be performed_correctly, needs_improvement, not_observed, or not_applicable.'),

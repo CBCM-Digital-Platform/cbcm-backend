@@ -19,10 +19,10 @@ async function update(id, data, options = {}) {
 	return findById(id, options);
 }
 
-async function nextVersion(thematicAreaId, procedure) {
-	const max = await PracticalChecklist.max('version', {
-		where: { thematic_area_id: thematicAreaId, procedure },
-	});
+async function nextVersion(thematicAreaId, moduleId, procedure) {
+	const where = { thematic_area_id: thematicAreaId, procedure };
+	where.module_id = moduleId ?? null;
+	const max = await PracticalChecklist.max('version', { where });
 	return (max || 0) + 1;
 }
 
@@ -47,8 +47,9 @@ async function listItems(checklistId, options = {}) {
 	});
 }
 
-async function findPublishedForArea(thematicAreaId, { procedure } = {}) {
+async function findPublishedForArea(thematicAreaId, { procedure, moduleId } = {}) {
 	const where = { thematic_area_id: thematicAreaId, status: 'published' };
+	if (moduleId !== undefined) where.module_id = moduleId ?? null;
 	if (procedure) {
 		where[Op.or] = [
 			{ procedure: { [Op.iLike]: `%${procedure}%` } },
