@@ -1,4 +1,5 @@
 const { body, param, query } = require('express-validator');
+const AppError = require('../errors/app-error');
 
 const checklistIdValidation = [
 	param('id').isInt({ min: 1 }).withMessage('Checklist ID must be a positive integer.').toInt(),
@@ -46,6 +47,28 @@ const listChecklistsValidation = [
 const publishChecklistValidation = checklistIdValidation;
 const archiveChecklistValidation = checklistIdValidation;
 
+function parsePositiveInteger(value, field) {
+	const number = Number(value);
+	if (!Number.isSafeInteger(number) || number < 1) {
+		throw new AppError(`${field} must be a positive integer.`, 400, 'VALIDATION_ERROR');
+	}
+	return number;
+}
+
+function parseChecklistImportMetadata(body = {}) {
+	const thematicAreaId = parsePositiveInteger(body.thematic_area_id ?? body.thematicAreaId, 'thematic_area_id');
+	const moduleId = parsePositiveInteger(body.module_id ?? body.moduleId, 'module_id');
+	const procedure = String(body.procedure || '').trim();
+	const title = String(body.title || '').trim();
+	const description = body.description == null ? null : String(body.description).trim() || null;
+	if (!procedure) throw new AppError('procedure is required.', 400, 'VALIDATION_ERROR');
+	if (!title) throw new AppError('title is required.', 400, 'VALIDATION_ERROR');
+	if (procedure.length > 255) throw new AppError('procedure must be at most 255 characters.', 400, 'VALIDATION_ERROR');
+	if (title.length > 255) throw new AppError('title must be at most 255 characters.', 400, 'VALIDATION_ERROR');
+	if (description && description.length > 5000) throw new AppError('description must be at most 5000 characters.', 400, 'VALIDATION_ERROR');
+	return { thematic_area_id: thematicAreaId, module_id: moduleId, procedure, title, description };
+}
+
 module.exports = {
 	checklistIdValidation,
 	createChecklistValidation,
@@ -53,4 +76,5 @@ module.exports = {
 	listChecklistsValidation,
 	publishChecklistValidation,
 	archiveChecklistValidation,
+	parseChecklistImportMetadata,
 };

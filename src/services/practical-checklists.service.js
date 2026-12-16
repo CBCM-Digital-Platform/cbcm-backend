@@ -3,6 +3,7 @@ const { Op } = require('sequelize');
 const AppError = require('../errors/app-error');
 const { SYSTEM_ADMIN_ROLES } = require('../constants/roles.constants');
 const repository = require('../repositories/practical-checklists.repository');
+const { parsePracticalChecklistCsv } = require('./practical-checklist-csv-parser.service');
 
 const CHECKLIST_INCLUDE = [
 	{ model: ThematicArea, as: 'thematicArea', attributes: ['id', 'code', 'name'], required: false },
@@ -284,6 +285,62 @@ async function deleteChecklist(id, actor) {
 	return { id: Number(id), deleted: true };
 }
 
+async function importChecklistFromCsv({ actor, metadata, upload }) {
+	assertSystemAdmin(actor);
+	const items = parsePracticalChecklistCsv(upload?.body);
+	await assertThematicArea(metadata.thematic_area_id);
+	await assertModule(metadata.module_id, metadata.thematic_area_id);
+
+	let checklist;
+	try {
+		checklist = await sequelize.transaction(async (transaction) => {
+			const version = await repository.nextVersion(
+				metadata.thematic_area_id,
+				metadata.module_id,
+				metadata.procedure,
+			);
+			const created = await repository.create({
+				thematic_area_id: metadata.thematic_area_id,
+				module_id: metadata.module_id,
+				procedure: metadata.procedure,
+				title: metadata.title,
+				description: metadata.description,
+				version,
+				status: 'draft',
+				reference_file_id: null,
+				created_by: actor.id,
+				updated_by: actor.id,
+			}, { transaction });
+			await repository.replaceItems(created.id, items, { transaction });
+			await PracticalChecklist.update(
+				{ status: 'archived', updated_by: actor.id },
+				{
+					where: {
+						thematic_area_id: metadata.thematic_area_id,
+						module_id: metadata.module_id,
+						procedure: metadata.procedure,
+						status: 'published',
+						id: { [Op.ne]: created.id },
+					},
+					transaction,
+				},
+			);
+			await repository.update(created.id, {
+				status: 'published',
+				published_at: new Date(),
+				updated_by: actor.id,
+			}, { transaction });
+			return created;
+		});
+	} catch (error) {
+		if (error?.name === 'SequelizeUniqueConstraintError') {
+			throw new AppError('A checklist version already exists for this scope.', 409, 'CHECKLIST_IMPORT_CONFLICT');
+		}
+		throw error;
+	}
+	return getChecklist(checklist.id, actor);
+}
+
 module.exports = {
 	listChecklists,
 	getChecklist,
@@ -292,4 +349,5 @@ module.exports = {
 	publishChecklist,
 	archiveChecklist,
 	deleteChecklist,
+	importChecklistFromCsv,
 };

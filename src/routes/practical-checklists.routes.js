@@ -3,6 +3,9 @@ const express = require('express');
 const { validationResult } = require('express-validator');
 const controller = require('../controllers/practical-checklists.controller');
 const authenticate = require('../middlewares/auth/authenticate.middleware');
+const requireRole = require('../middlewares/auth/require-role.middleware');
+const { SYSTEM_ADMIN_ROLES } = require('../constants/roles.constants');
+const { uploadPracticalChecklistCsvFile } = require('../middlewares/upload.middleware');
 const {
 	checklistIdValidation,
 	createChecklistValidation,
@@ -10,6 +13,7 @@ const {
 	listChecklistsValidation,
 	publishChecklistValidation,
 	archiveChecklistValidation,
+	parseChecklistImportMetadata,
 } = require('../validators/practical-checklists.validator');
 
 const router = express.Router();
@@ -29,7 +33,76 @@ function validateRequest(req, res, next) {
 	return next();
 }
 
+function validateImportMetadata(req, res, next) {
+	try {
+		req.practicalChecklistMetadata = parseChecklistImportMetadata(req.body || {});
+		return next();
+	} catch (error) {
+		return next(error);
+	}
+}
+
 router.use(authenticate);
+
+/**
+ * @openapi
+ * /api/v1/practical-checklists/import:
+ *   post:
+ *     summary: Import a CSV practical checklist
+ *     description: 'System Admin uploads a .csv file to create and publish a versioned practical checklist. Required columns are item_number, assessment_criteria, is_required, and is_critical. Optional max_score values must be integers from 0 to 4; checklist evaluation continues to use the existing item score range of 0 to 4. Example: item_number,assessment_criteria,is_required,is_critical,max_score followed by 1,"Checks newborn responsiveness",true,true,4. No PDF or resource file is created.'
+ *     tags: [Practical Checklists]
+ *     security:
+ *       - bearerAuth: []
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         multipart/form-data:
+ *           schema:
+ *             type: object
+ *             required: [file, thematic_area_id, module_id, procedure, title]
+ *             properties:
+ *               file: { type: string, format: binary, description: 'CSV file (text/csv)' }
+ *               thematic_area_id: { type: integer }
+ *               module_id: { type: integer }
+ *               procedure: { type: string, maxLength: 255 }
+ *               title: { type: string, maxLength: 255 }
+ *               description: { type: string, maxLength: 5000 }
+ *           encoding:
+ *             file:
+ *               contentType: text/csv
+ *     responses:
+ *       201:
+ *         description: Checklist imported and published
+ *         content:
+ *           application/json:
+ *             example:
+ *               success: true
+ *               data:
+ *                 id: 12
+ *                 thematic_area_id: 1
+ *                 module_id: 7
+ *                 procedure: Neonatal Resuscitation
+ *                 title: Neonatal Resuscitation Checklist
+ *                 version: 2
+ *                 status: published
+ *                 items:
+ *                   - id: 101
+ *                     item_text: Checks for responsiveness
+ *                     sort_order: 1
+ *                     is_required: true
+ *                     is_critical: true
+ *       400:
+ *         description: Unsupported format or CSV header/row validation error
+ *       403:
+ *         description: Only system administrators can import checklists
+ *       404:
+ *         description: Thematic area or learning module not found
+ *       409:
+ *         description: Checklist version conflict
+ *       413:
+ *         description: CSV file exceeds the size limit
+ */
+router.post('/import', requireRole(SYSTEM_ADMIN_ROLES), uploadPracticalChecklistCsvFile, validateImportMetadata, controller.importCsv);
 
 /**
  * @openapi

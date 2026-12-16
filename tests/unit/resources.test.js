@@ -409,7 +409,7 @@ describe('Resources CRUD API (Step 5)', () => {
 			await service.deleteResource(resource.id, admin);
 		});
 
-		it('supports only the three Resource categories and rejects Answer Keys', async () => {
+		it('supports the three Resource categories and rejects practical checklists and Answer Keys', async () => {
 			const admin = { id: 1, role: Role.ADMIN };
 			const created = [];
 			const cases = [
@@ -429,6 +429,14 @@ describe('Resources CRUD API (Step 5)', () => {
 					assert.equal(resource.category, item.category);
 					assert.equal(resource.isRequired, item.is_required ?? false);
 				}
+				await assert.rejects(service.createResource({
+					title: 'Practical Checklist',
+					type: 'pdf',
+					thematic_area_id: 1,
+					module_id: 1,
+					file_id: 1,
+					category: 'PRACTICAL_ASSESSMENT',
+				}, admin), { statusCode: 400 });
 				await assert.rejects(service.createResource({ title: 'Answer Key', type: 'pdf', thematic_area_id: 1, module_id: 1, file_id: 1, category: 'ANSWER_KEY' }, admin), { code: 'VALIDATION_ERROR' });
 				await assert.rejects(service.createResource({
 					title: 'Non-examination Stage',
