@@ -2481,7 +2481,8 @@ components:
         Create a Resource after uploading its file with POST /api/v1/uploads.
         Use snake_case request property names. Participant Manuals and
         Facilitator Guides belong to a thematic area and omit module_id;
-        PowerPoint Presentations remain module-specific.
+        PowerPoint Presentations remain module-specific. Practical assessment
+        checklists are managed through the Practical Checklist CSV Import API.
       required:
         - title
         - type
@@ -2537,7 +2538,7 @@ components:
           example: 1
         module_id:
           type: integer
-          description: Required for module-specific resources; omit for Participant Manuals and Facilitator Guides.
+          description: Required for module-specific resources, including PowerPoint Presentations; omit for Participant Manuals and Facilitator Guides.
           example: 2
         file_id:
           type: integer
@@ -7223,7 +7224,7 @@ paths:
   /api/v1/resources:
     get:
       summary: List learning resources
-      description: Retrieves resources with category and examination-stage filters. Participant Manuals and Facilitator Guides are thematic-area resources and can be filtered by thematic_area_id without a module_id. Mentors need an active thematic-area assignment; module-specific resources additionally require a published, authorized module. Mentees can access Participant Manuals with an active thematic-area assignment, but cannot access Facilitator Guides or Answer Keys.
+      description: Retrieves resources with category and examination-stage filters. Participant Manuals and Facilitator Guides are thematic-area resources and can be filtered by thematic_area_id without a module_id. PowerPoint Presentations are module-specific resources. Practical assessment checklists are managed through the Practical Checklist CSV Import API, not as learning resources. Mentors need an active thematic-area assignment; module-specific resources additionally require a published, authorized module. Mentees can access Participant Manuals with an active thematic-area assignment and assigned module-specific resources, but cannot access Facilitator Guides or Answer Keys.
       tags:
         - Resources
       security:
@@ -7293,7 +7294,7 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
     post:
       summary: Create a learning resource
-      description: Creates a Resource referencing an existing Upload. Only System Admin can create resources. Participant Manuals and Facilitator Guides belong to a thematic area and omit module_id; PowerPoint Presentations remain module-specific. Use PATCH to replace the current thematic-area manual or guide instead of creating duplicates.
+      description: Creates a Resource referencing an existing Upload. Only System Admin can create resources. Participant Manuals and Facilitator Guides belong to a thematic area and omit module_id; PowerPoint Presentations remain module-specific. Practical assessment checklists must use the Practical Checklist CSV Import API and are not learning resources. Use PATCH to replace the current thematic-area manual or guide instead of creating duplicates.
       tags:
         - Resources
       security:
@@ -7368,7 +7369,7 @@ paths:
   /api/v1/resources/{id}:
     get:
       summary: Get learning resource details
-      description: Retrieves Resource metadata and associated file details. Facility Admin reads are facility-scoped; mentors need an active thematic-area assignment for Participant Manuals and Facilitator Guides, and an authorized published module for PowerPoint Presentations. Mentees can access Participant Manuals only with an active thematic-area assignment and cannot access Facilitator Guides.
+      description: Retrieves Resource metadata and associated file details. Facility Admin reads are facility-scoped; mentors need an active thematic-area assignment for Participant Manuals and Facilitator Guides, and an authorized published module for PowerPoint Presentations. Mentees can access Participant Manuals with an active thematic-area assignment and assigned module-specific resources, but cannot access Facilitator Guides.
       tags:
         - Resources
       security:
@@ -7408,7 +7409,7 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
     patch:
       summary: Update a learning resource
-      description: Updates resource metadata, material category, or required status. Participant Manuals and Facilitator Guides remain thematic-area resources; PowerPoint Presentations remain module-specific.
+      description: Updates resource metadata, material category, or required status. Participant Manuals and Facilitator Guides remain thematic-area resources; PowerPoint Presentations remain module-specific. Practical assessment checklists are not learning resources.
       tags:
         - Resources
       security:

@@ -31,6 +31,7 @@ describe('Swagger / OpenAPI Configuration Validation', () => {
 		assert.deepEqual(thematicAreaCategories.properties.category.enum, ['PARTICIPANT_MANUAL', 'FACILITATOR_GUIDE']);
 		assert.ok(thematicAreaCategories.not.required.includes('module_id'));
 		assert.ok(moduleScopedCategories.required.includes('module_id'));
+		assert.deepEqual(moduleScopedCategories.properties.category.enum, ['POWERPOINT_PRESENTATION']);
 		assert.match(doc.paths['/api/v1/resources'].get.description, /thematic_area_id without a module_id/);
 	});
 
