@@ -1,6 +1,6 @@
 // src/repositories/assessments.repository.js
 const { Op } = require('sequelize');
-const { Assessment, AssessmentCriteriaScore, AssessmentChecklistItem, AssessmentEvidence, AssessmentPracticalResult, User, Facility, MentorshipCycle, ThematicArea, LearningModule, PracticalChecklist, PracticalChecklistItem } = require('../models');
+const { Assessment, AssessmentCriteriaScore, AssessmentChecklistItem, AssessmentEvidence, AssessmentPracticalResult, AssessmentPracticalItemResult, User, Facility, MentorshipCycle, ThematicArea, LearningModule, PracticalChecklist, PracticalChecklistItem } = require('../models');
 
 async function findAll(options = {}) {
 	return Assessment.findAll(options);
@@ -81,6 +81,7 @@ async function findWithIncludes(id) {
 					{ model: LearningModule, as: 'module', attributes: ['id', 'title'], required: false },
 					{ model: PracticalChecklist, as: 'practicalChecklist', attributes: ['id', 'procedure', 'title', 'version', 'module_id'], required: false },
 					{ model: User, as: 'evaluatedBy', attributes: ['id', 'full_name', 'email'], required: false },
+					{ model: AssessmentPracticalItemResult, as: 'itemResults', required: false },
 				],
 			},
 		],

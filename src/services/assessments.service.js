@@ -1,5 +1,5 @@
 // src/services/assessments.service.js
-const { sequelize, Assessment, AssessmentCriteriaScore, AssessmentChecklistItem, AssessmentEvidence, AssessmentPracticalResult, LearningModule, User, Facility, MentorshipCycle, ThematicArea, Assignment } = require('../models');
+const { sequelize, Assessment, AssessmentCriteriaScore, AssessmentChecklistItem, AssessmentEvidence, AssessmentPracticalResult, AssessmentPracticalItemResult, LearningModule, User, Facility, MentorshipCycle, ThematicArea, Assignment } = require('../models');
 const { Op } = require('sequelize');
 const AppError = require('../errors/app-error');
 const { canAccessFacility, canAccessUser, SYSTEM_ADMIN_ROLES, FACILITY_ADMIN_ROLES } = require('../constants/roles.constants');
@@ -27,6 +27,29 @@ const ASSESSMENT_FIELDS = [
 ];
 
 const PRACTICAL_RESPONSE_STATUSES = ['performed_correctly', 'needs_improvement', 'not_observed', 'not_applicable'];
+
+// Mentor rating options for every practical checklist item. The backend is
+// the source of truth: clients submit a rating, never a numeric score.
+const PRACTICAL_ITEM_RATINGS = {
+	EXCELLENT: 5,
+	VERY_GOOD: 4,
+	GOOD: 3,
+	SATISFACTORY: 2,
+	POOR: 1,
+};
+const PRACTICAL_ITEM_RATING_OPTIONS = Object.entries(PRACTICAL_ITEM_RATINGS).map(([rating, score]) => ({ rating, score }));
+
+// The configured practical_threshold is a 1-5 score. Percentage results are
+// compared as percentage >= threshold * 20, which is equivalent to comparing
+// the mean item rating against the threshold.
+function practicalThresholdToPercentage(threshold) {
+	const value = Number(threshold);
+	return Number.isFinite(value) ? value * 20 : null;
+}
+
+function roundPercentage(value) {
+	return Math.round(value * 100) / 100;
+}
 
 function toAssessmentResponse(assessment) {
 	if (!assessment) return null;
@@ -128,6 +151,19 @@ function toAssessmentDetailResponse(assessment) {
 				practical_checklist_version: row.practical_checklist_version ?? null,
 				practical_score: row.practical_score ?? null,
 				practical_passed: row.practical_passed ?? null,
+				total_earned_points: row.total_earned_points ?? null,
+				maximum_possible_points: row.maximum_possible_points ?? null,
+				practical_percentage: row.practical_percentage ?? null,
+				item_results: (row.itemResults || []).map((item) => {
+					const itemRow = item.toJSON ? item.toJSON() : item;
+					return {
+						id: itemRow.id,
+						checklist_item_id: itemRow.checklist_item_id,
+						rating: itemRow.rating ?? null,
+						score: itemRow.score ?? null,
+						status: itemRow.status,
+					};
+				}),
 				status: row.status,
 				evaluated_by: row.evaluated_by ?? null,
 				evaluated_at: row.evaluated_at ?? null,
@@ -222,13 +258,17 @@ async function listRequiredPracticalModules(assessment) {
 
 // Per-module practical evaluation state. The practical requirement for a
 // module is every published practical checklist (latest version per
-// procedure) in that module: each procedure needs a submitted result whose
-// practical_passed is true. Any submitted failure marks the procedure — and
-// therefore the module — failed; anything else keeps it pending. Modules
-// without any published checklist stay pending (fail closed). When the
-// mentee has no module grants in scope the mode is 'legacy' and callers fall
-// back to the single assessment-level result.
-async function getPracticalEvaluationSummary(assessment) {
+// procedure) in that module: each procedure needs a submitted result.
+// Module percentage pools the earned/maximum points of its submitted
+// procedure results; the thematic-area percentage is the equal-weighted
+// mean of completed module percentages and is compared against the
+// configured practical threshold (1-5 scale, i.e. threshold * 20 percent).
+// Any required module that is not complete keeps the overall result
+// 'pending' — completed modules alone never produce a final PASS/FAIL.
+// Modules without any published checklist stay pending (fail closed).
+// When the mentee has no module grants in scope the mode is 'legacy' and
+// callers fall back to the single assessment-level result.
+async function getPracticalEvaluationSummary(assessment, practicalThreshold = null) {
 	const requiredModules = await listRequiredPracticalModules(assessment);
 	const resultRows = await AssessmentPracticalResult.findAll({
 		where: { assessment_id: assessment.id },
@@ -264,15 +304,28 @@ async function getPracticalEvaluationSummary(assessment) {
 		row,
 	]));
 
+	const thresholdPct = practicalThresholdToPercentage(practicalThreshold);
+
 	const moduleResults = requiredModules.map((module) => {
 		const procedures = [...requiredByModuleProcedure.entries()]
 			.filter(([key]) => key.startsWith(`${module.id}::`))
 			.map(([, checklist]) => {
 				const result = resultByScope.get(`${module.id}::${String(checklist.procedure).toLowerCase()}`) || null;
 				const submitted = result?.status === 'submitted';
-				const status = !result || !submitted ? 'pending'
-					: result.practical_passed === true ? 'passed'
+				const percentage = submitted && result.practical_percentage !== null && result.practical_percentage !== undefined
+					? Number(result.practical_percentage)
+					: null;
+				let status;
+				if (!result || !submitted) {
+					status = 'pending';
+				} else if (percentage !== null && thresholdPct !== null) {
+					status = percentage >= thresholdPct ? 'passed' : 'failed';
+				} else {
+					// Legacy results without item-level percentages keep the
+					// stored pass flag semantics.
+					status = result.practical_passed === true ? 'passed'
 						: result.practical_passed === false ? 'failed' : 'pending';
+				}
 				return {
 					procedure: checklist.procedure,
 					checklist_id: checklist.id,
@@ -280,14 +333,29 @@ async function getPracticalEvaluationSummary(assessment) {
 					result_id: result?.id ?? null,
 					practical_score: result?.practical_score ?? null,
 					practical_passed: result?.practical_passed ?? null,
+					practical_percentage: percentage,
+					total_earned_points: result?.total_earned_points ?? null,
+					maximum_possible_points: result?.maximum_possible_points ?? null,
 					submitted_at: result?.submitted_at ?? null,
 					status,
+					completed: Boolean(result && submitted),
 				};
 			});
 
+		const completed = procedures.length > 0 && procedures.every((procedure) => procedure.completed);
+		const pointsComplete = completed && procedures.every((procedure) =>
+			procedure.total_earned_points !== null && procedure.total_earned_points !== undefined
+			&& procedure.maximum_possible_points !== null && procedure.maximum_possible_points !== undefined
+			&& Number(procedure.maximum_possible_points) > 0);
+		const earned = pointsComplete ? procedures.reduce((sum, procedure) => sum + Number(procedure.total_earned_points), 0) : null;
+		const maximum = pointsComplete ? procedures.reduce((sum, procedure) => sum + Number(procedure.maximum_possible_points), 0) : null;
+		const percentage = pointsComplete ? roundPercentage((earned / maximum) * 100) : null;
+
 		let status;
-		if (!procedures.length) {
+		if (!completed) {
 			status = 'pending';
+		} else if (percentage !== null && thresholdPct !== null) {
+			status = percentage >= thresholdPct ? 'passed' : 'failed';
 		} else if (procedures.every((procedure) => procedure.status === 'passed')) {
 			status = 'passed';
 		} else if (procedures.some((procedure) => procedure.status === 'failed')) {
@@ -301,6 +369,10 @@ async function getPracticalEvaluationSummary(assessment) {
 			module_id: module.id,
 			module_title: module.title ?? null,
 			status,
+			completed,
+			percentage,
+			total_earned_points: earned,
+			maximum_possible_points: maximum,
 			procedures,
 			result_id: latest?.id ?? null,
 			procedure: latest?.procedure ?? null,
@@ -312,10 +384,33 @@ async function getPracticalEvaluationSummary(assessment) {
 		};
 	});
 
-	const overall = moduleResults.some((module) => module.status === 'pending') ? 'pending'
-		: moduleResults.some((module) => module.status === 'failed') ? 'failed'
-			: 'passed';
-	return { mode: 'modules', overall, required_modules: moduleResults, results };
+	// The official thematic-area percentage is the equal-weighted mean of
+	// module percentages and exists only when every required module is
+	// complete. While modules are pending, completed-module percentages are
+	// exposed per module but no official overall percentage is produced.
+	const allComplete = moduleResults.every((module) => module.completed);
+	const percentages = moduleResults.map((module) => module.percentage);
+	const hasAllPercentages = percentages.every((value) => value !== null);
+	const thematicPercentage = allComplete && hasAllPercentages
+		? roundPercentage(percentages.reduce((sum, value) => sum + value, 0) / percentages.length)
+		: null;
+
+	let overall;
+	if (!allComplete) {
+		overall = 'pending';
+	} else if (thematicPercentage !== null && thresholdPct !== null) {
+		overall = thematicPercentage >= thresholdPct ? 'passed' : 'failed';
+	} else {
+		overall = moduleResults.some((module) => module.status === 'failed') ? 'failed' : 'passed';
+	}
+	return {
+		mode: 'modules',
+		overall,
+		aggregation_method: 'EQUAL_MODULE_WEIGHTING',
+		practical_percentage: thematicPercentage,
+		required_modules: moduleResults,
+		results,
+	};
 }
 
 function isUniqueConstraintError(error) {
@@ -629,9 +724,10 @@ async function finalizeAssessment(id, actor) {
 		: null;
 
 	// Practical pass status: when the mentee has module assignments in scope,
-	// every required module's submitted practical result must pass. Otherwise
-	// fall back to the single assessment-level practical result.
-	const practicalEvaluation = await getPracticalEvaluationSummary(assessment);
+	// the equal-weighted thematic-area practical percentage must meet the
+	// configured threshold. Otherwise fall back to the single
+	// assessment-level practical result.
+	const practicalEvaluation = await getPracticalEvaluationSummary(assessment, thresholds.practical);
 	let practicalPassed = null;
 	if (practicalEvaluation.mode === 'modules') {
 		practicalPassed = practicalEvaluation.overall === 'passed' ? true
@@ -1119,7 +1215,7 @@ async function getCertificateEligibility(assessmentId, actor) {
 	// mentee is assigned in this thematic area. Per-module results live in
 	// assessment_practical_results; when the mentee has no module grants in
 	// scope, fall back to the legacy single assessment-level practical result.
-	const practicalEvaluation = await getPracticalEvaluationSummary(assessment);
+	const practicalEvaluation = await getPracticalEvaluationSummary(assessment, thresholds.practical);
 	let practicalCompleted;
 	let practicalStatus;
 	if (practicalEvaluation.mode === 'modules') {
@@ -1187,6 +1283,7 @@ async function getCertificateEligibility(assessmentId, actor) {
 		});
 		practicalModuleId = usedChecklist?.module_id ?? null;
 	}
+	const practicalModules = practicalEvaluation.mode === 'modules' ? practicalEvaluation.required_modules : [];
 	const practicalComponent = {
 		score: assessment.practical_score,
 		minimum_score: thresholds.practical,
@@ -1196,7 +1293,14 @@ async function getCertificateEligibility(assessmentId, actor) {
 		checklist_version: assessment.practical_checklist_version ?? null,
 		module_id: practicalModuleId,
 		// Per-module breakdown when the mentee has module assignments in scope.
-		modules: practicalEvaluation.mode === 'modules' ? practicalEvaluation.required_modules : [],
+		// The official thematic-area percentage uses equal module weighting and
+		// is only present once every required module is complete.
+		aggregation_method: practicalEvaluation.mode === 'modules' ? practicalEvaluation.aggregation_method : null,
+		practical_percentage: practicalEvaluation.mode === 'modules' ? practicalEvaluation.practical_percentage : null,
+		required_modules: practicalModules.length,
+		completed_modules: practicalModules.filter((module) => module.completed).length,
+		pending_modules: practicalModules.filter((module) => !module.completed).length,
+		modules: practicalModules,
 	};
 
 	return {
@@ -1271,6 +1375,7 @@ async function getApplicablePracticalChecklists(assessmentId, actor, { procedure
 
 	return {
 		thematic_area_id: assessment.thematic_area_id,
+		rating_options: PRACTICAL_ITEM_RATING_OPTIONS,
 		checklists: [...latestByProcedure.values()].map((checklist) => {
 			const value = checklist.toJSON ? checklist.toJSON() : checklist;
 			return {
@@ -1308,7 +1413,7 @@ async function submitPracticalEvaluation(assessmentId, payload, actor) {
 	}
 
 	const { PracticalChecklist, PracticalChecklistItem } = require('../models');
-	const { checklist_id, responses = [], practical_score, practical_feedback, submit = false, module_id } = payload || {};
+	const { checklist_id, responses = [], items = [], practical_score, practical_feedback, submit = false, module_id } = payload || {};
 	if (!checklist_id) throw new AppError('checklist_id is required.', 400, 'VALIDATION_ERROR');
 
 	const checklist = await PracticalChecklist.findByPk(checklist_id, {
@@ -1359,8 +1464,14 @@ async function submitPracticalEvaluation(assessmentId, payload, actor) {
 
 	const templateItems = checklist.items || [];
 	const templateItemIds = new Set(templateItems.map((item) => Number(item.id)));
+
+	// `items` is accepted as an alias for `responses` (the documented request
+	// shape). Each entry may carry a `rating`; a rating is authoritative and
+	// any client-supplied numeric score for that item is ignored — the
+	// backend derives the points.
+	const allResponses = [...responses, ...(Array.isArray(items) ? items : [])];
 	const responseByItem = new Map();
-	for (const response of responses) {
+	for (const response of allResponses) {
 		const itemId = Number(response.checklist_item_id);
 		if (!templateItemIds.has(itemId)) {
 			throw new AppError(`Response references checklist item ${response.checklist_item_id} which is not part of this checklist.`, 400, 'INVALID_CHECKLIST_ITEM');
@@ -1368,17 +1479,29 @@ async function submitPracticalEvaluation(assessmentId, payload, actor) {
 		if (responseByItem.has(itemId)) {
 			throw new AppError('Each checklist item may only be evaluated once.', 400, 'VALIDATION_ERROR');
 		}
-		if (!PRACTICAL_RESPONSE_STATUSES.includes(response.status)) {
+		const rating = response.rating ?? null;
+		if (rating !== null && !Object.prototype.hasOwnProperty.call(PRACTICAL_ITEM_RATINGS, rating)) {
+			throw new AppError(`Rating must be one of: ${Object.keys(PRACTICAL_ITEM_RATINGS).join(', ')}.`, 400, 'INVALID_RATING');
+		}
+		// Rating-only responses derive the legacy response_status so existing
+		// summary counters stay meaningful; an explicit status always wins.
+		const status = response.status ?? (rating
+			? (PRACTICAL_ITEM_RATINGS[rating] >= 3 ? 'performed_correctly' : 'needs_improvement')
+			: undefined);
+		if (!PRACTICAL_RESPONSE_STATUSES.includes(status)) {
 			throw new AppError(`Response status must be one of: ${PRACTICAL_RESPONSE_STATUSES.join(', ')}.`, 400, 'INVALID_RESPONSE_STATUS');
 		}
-		if (response.status === 'not_applicable' && !(response.not_applicable_reason || '').trim()) {
+		if (status === 'not_applicable' && !(response.not_applicable_reason || '').trim()) {
 			throw new AppError('A reason is required when a checklist item is marked not_applicable.', 400, 'REASON_REQUIRED');
 		}
-		if (response.score !== undefined && response.score !== null
-			&& (!Number.isInteger(Number(response.score)) || Number(response.score) < 0 || Number(response.score) > 4)) {
+		let score = response.score;
+		if (rating) {
+			score = PRACTICAL_ITEM_RATINGS[rating];
+		} else if (score !== undefined && score !== null
+			&& (!Number.isInteger(Number(score)) || Number(score) < 0 || Number(score) > 4)) {
 			throw new AppError('Item score must be an integer between 0 and 4.', 400, 'INVALID_SCORE');
 		}
-		responseByItem.set(itemId, response);
+		responseByItem.set(itemId, { ...response, status, score, rating });
 	}
 
 	// On submit, every required item must have a response.
@@ -1387,6 +1510,40 @@ async function submitPracticalEvaluation(assessmentId, payload, actor) {
 		if (missing.length > 0) {
 			throw new AppError(`All required checklist items must be evaluated before submitting. Missing: ${missing.map((item) => item.item_text).join('; ')}`, 400, 'INCOMPLETE_CHECKLIST');
 		}
+		// Module-scoped checklists are scored from item ratings: every
+		// required item must carry a rating so the module percentage is
+		// computable from persisted item-level results.
+		if (checklist.module_id != null) {
+			const missingRatings = templateItems.filter((item) => item.is_required && !responseByItem.get(Number(item.id))?.rating);
+			if (missingRatings.length > 0) {
+				throw new AppError(`All required checklist items must have a rating before submitting. Missing: ${missingRatings.map((item) => item.item_text).join('; ')}`, 400, 'RATING_REQUIRED');
+			}
+		}
+	}
+
+	// Official points for this evaluation scope: only items with a rating
+	// count, each worth its mapped score out of 5.
+	const ratedItems = templateItems.filter((item) => responseByItem.get(Number(item.id))?.rating);
+	const totalEarnedPoints = ratedItems.length
+		? ratedItems.reduce((sum, item) => sum + PRACTICAL_ITEM_RATINGS[responseByItem.get(Number(item.id)).rating], 0)
+		: null;
+	const maximumPossiblePoints = ratedItems.length ? ratedItems.length * 5 : null;
+	const practicalPercentage = maximumPossiblePoints
+		? roundPercentage((totalEarnedPoints / maximumPossiblePoints) * 100)
+		: null;
+
+	// The configured passing rule is required when an explicit overall
+	// practical score is supplied, or when a module-scoped evaluation is
+	// submitted with ratings (the percentage decides the pass state).
+	const needsPassingRule = (practical_score !== undefined && practical_score !== null)
+		|| (submit && checklist.module_id != null && practicalPercentage !== null);
+	let thresholds = null;
+	if (needsPassingRule) {
+		const passingRule = await passingRulesService.getActivePassingRule(assessment.cycle_id, assessment.thematic_area_id);
+		if (!passingRule) {
+			throw new AppError('No active passing rule is configured for this assessment scope. Please contact an administrator.', 422, 'NO_ACTIVE_PASSING_RULE');
+		}
+		thresholds = passingRulesService.ruleThresholds(passingRule);
 	}
 
 	// Optional overall practical rating (1-5) follows the existing contract.
@@ -1395,11 +1552,6 @@ async function submitPracticalEvaluation(assessmentId, payload, actor) {
 		if (!Number.isInteger(Number(practical_score)) || Number(practical_score) < 1 || Number(practical_score) > 5) {
 			throw new AppError('Practical score must be an integer between 1 and 5.', 400, 'INVALID_SCORE');
 		}
-		const passingRule = await passingRulesService.getActivePassingRule(assessment.cycle_id, assessment.thematic_area_id);
-		if (!passingRule) {
-			throw new AppError('No active passing rule is configured for this assessment scope. Please contact an administrator.', 422, 'NO_ACTIVE_PASSING_RULE');
-		}
-		const thresholds = passingRulesService.ruleThresholds(passingRule);
 		practicalUpdate = {
 			practical_score: Number(practical_score),
 			practical_passed: Number(practical_score) >= thresholds.practical,
@@ -1412,39 +1564,44 @@ async function submitPracticalEvaluation(assessmentId, payload, actor) {
 	const scopeItemIds = await listPracticalScopeItemIds(assessment, checklist.module_id, checklist.procedure);
 
 	// Per-module pass state: explicit practical_score uses the configured
-	// threshold; otherwise fall back to the required-item rule (all required
-	// items scored >= 3), matching the legacy checklist-based calculation.
+	// threshold; module-scoped evaluations with ratings compare the
+	// calculated percentage (threshold * 20 percent); otherwise fall back
+	// to the required-item rule (all required items scored >= 3), matching
+	// the legacy checklist-based calculation.
 	const itemBasedPassed = calculatePracticalPass(templateItems.map((item) => ({
 		required: Boolean(item.is_required),
 		score: responseByItem.get(Number(item.id))?.score ?? null,
 	})));
 	const resultPassed = practical_score !== undefined && practical_score !== null
 		? practicalUpdate.practical_passed ?? null
-		: itemBasedPassed;
+		: (checklist.module_id != null && practicalPercentage !== null && thresholds)
+			? practicalPercentage >= practicalThresholdToPercentage(thresholds.practical)
+			: itemBasedPassed;
 
 	const resultWhere = {
 		assessment_id: assessmentId,
 		module_id: checklist.module_id ?? null,
 		procedure: checklist.procedure,
 	};
-	const resultData = {
+
+	// A submitted evaluation can only be replaced by another submission —
+	// draft saves must never overwrite submitted item ratings.
+	const existingResult = await AssessmentPracticalResult.findOne({ where: resultWhere });
+	if (existingResult && existingResult.status === 'submitted' && !submit) {
+		throw new AppError('This practical evaluation has already been submitted. Resubmit the evaluation to update it.', 409, 'EVALUATION_ALREADY_SUBMITTED');
+	}
+
+	// Ensure the per-scope result row exists so item-level ratings can
+	// reference it. Uniqueness is (assessment_id, module_id, procedure) and
+	// the upsert's conflict retry keeps concurrent same-scope submissions
+	// safe. Final status/points are written inside the transaction below.
+	const practicalResultRecord = await upsertPracticalResult(resultWhere, {
 		practical_checklist_id: checklist.id,
 		practical_checklist_version: checklist.version,
-		practical_score: practical_score !== undefined && practical_score !== null
-			? Number(practical_score)
-			: undefined,
-		// Draft saves without an explicit score preserve the stored pass
-		// state; submits always record the freshly computed value (null
-		// means incomplete scoring and keeps the scope pending).
-		practical_passed: submit || (practical_score !== undefined && practical_score !== null)
-			? resultPassed
-			: undefined,
-		status: submit ? 'submitted' : undefined,
 		evaluated_by: actor.id,
 		evaluated_at: new Date(),
-		submitted_at: submit ? new Date() : undefined,
 		updated_at: new Date(),
-	};
+	});
 
 	await sequelize.transaction(async (transaction) => {
 		// Template-based responses for this evaluation scope are replaced
@@ -1472,6 +1629,53 @@ async function submitPracticalEvaluation(assessmentId, payload, actor) {
 				not_applicable_reason: response?.not_applicable_reason ?? null,
 			}, { transaction });
 		}
+
+		// Item-level practical ratings for this result scope are replaced
+		// wholesale; every row snapshots the checklist id/version used so
+		// historical evaluations stay traceable after checklist updates.
+		await AssessmentPracticalItemResult.destroy({
+			where: { practical_result_id: practicalResultRecord.id },
+			transaction,
+		});
+		if (templateItems.length) {
+			await AssessmentPracticalItemResult.bulkCreate(templateItems.map((item) => {
+				const response = responseByItem.get(Number(item.id));
+				return {
+					practical_result_id: practicalResultRecord.id,
+					assessment_id: assessmentId,
+					module_id: checklist.module_id ?? null,
+					procedure: checklist.procedure,
+					practical_checklist_id: checklist.id,
+					practical_checklist_version: checklist.version,
+					checklist_item_id: item.id,
+					rating: response?.rating ?? null,
+					score: response?.score ?? null,
+					status: submit ? 'submitted' : 'draft',
+					evaluated_by: actor.id,
+					evaluated_at: new Date(),
+				};
+			}), { transaction });
+		}
+
+		const resultUpdate = Object.fromEntries(Object.entries({
+			practical_checklist_id: checklist.id,
+			practical_checklist_version: checklist.version,
+			practical_score: practical_score !== undefined && practical_score !== null ? Number(practical_score) : undefined,
+			// Draft saves without an explicit score preserve the stored pass
+			// state; submits always record the freshly computed value (null
+			// means incomplete scoring and keeps the scope pending).
+			total_earned_points: totalEarnedPoints,
+			maximum_possible_points: maximumPossiblePoints,
+			practical_percentage: practicalPercentage,
+			practical_passed: submit || (practical_score !== undefined && practical_score !== null) ? resultPassed : undefined,
+			status: submit ? 'submitted' : undefined,
+			evaluated_by: actor.id,
+			evaluated_at: new Date(),
+			submitted_at: submit ? new Date() : undefined,
+			updated_at: new Date(),
+		}).filter(([, value]) => value !== undefined));
+		await practicalResultRecord.update(resultUpdate, { transaction });
+
 		await Assessment.update({
 			practical_checklist_id: checklist.id,
 			practical_checklist_version: checklist.version,
@@ -1479,15 +1683,7 @@ async function submitPracticalEvaluation(assessmentId, payload, actor) {
 			...practicalUpdate,
 			updated_by: actor.id,
 		}, { where: { id: assessmentId }, transaction });
-
 	});
-
-	// Independent per-module practical result. Uniqueness is
-	// (assessment_id, module_id, procedure) so evaluating another module
-	// never overwrites this module's result. The upsert runs outside the
-	// item transaction with conflict retry so concurrent evaluations of the
-	// same scope resolve to the existing row instead of a 500.
-	const practicalResultRecord = await upsertPracticalResult(resultWhere, resultData);
 
 	const updated = await repository.findWithIncludes(assessmentId);
 	const detail = toAssessmentDetailResponse(updated);
@@ -1501,6 +1697,10 @@ async function submitPracticalEvaluation(assessmentId, payload, actor) {
 		submitted: Boolean(submit),
 		module_id: checklist.module_id ?? null,
 		result_id: practicalResultRecord?.id ?? null,
+		total_earned_points: totalEarnedPoints,
+		maximum_possible_points: maximumPossiblePoints,
+		practical_percentage: practicalPercentage,
+		rating_options: PRACTICAL_ITEM_RATING_OPTIONS,
 		practical_passed: resultPassed,
 	};
 	detail.practical_evaluation = summary;
@@ -1525,6 +1725,10 @@ async function deletePracticalResult(assessmentId, resultId, actor) {
 
 	const scopeItemIds = await listPracticalScopeItemIds(assessment, result.module_id, result.procedure);
 	await sequelize.transaction(async (transaction) => {
+		await AssessmentPracticalItemResult.destroy({
+			where: { practical_result_id: result.id },
+			transaction,
+		});
 		await AssessmentChecklistItem.destroy({
 			where: {
 				assessment_id: assessmentId,
@@ -1550,6 +1754,10 @@ async function deleteAssessment(id, actor) {
 		throw new AppError('Only draft assessments can be deleted. Finalized or reviewed assessments are part of the certificate record.', 409, 'ASSESSMENT_NOT_DELETABLE');
 	}
 	await sequelize.transaction(async (transaction) => {
+		await AssessmentPracticalItemResult.destroy({
+			where: { assessment_id: id },
+			transaction,
+		});
 		await AssessmentPracticalResult.destroy({ where: { assessment_id: id }, transaction });
 		await AssessmentChecklistItem.destroy({ where: { assessment_id: id }, transaction });
 		await AssessmentCriteriaScore.destroy({ where: { assessment_id: id }, transaction });
