@@ -8,6 +8,7 @@ Backend API for the CBCM (Clinical Based Clinical Mentoring) Digital Platform.
 - Role-based access control (admin, facility_admin, mentor, mentee)
 - Password management (change, reset, forgot password)
 - Refresh token rotation
+- In-app notifications with optional Firebase Cloud Messaging push delivery
 - API documentation with Swagger UI
 
 ## Getting Started
@@ -107,6 +108,26 @@ The migration is idempotent - it checks if the admin user already exists before 
 - `POST /api/v1/users` - Create user (admin only)
 - `PATCH /api/v1/users/:id/status` - Update user status (admin only)
 
+### Device Tokens
+
+- `POST /api/v1/devices/fcm-token` - Register or update the authenticated user's FCM token
+- `DELETE /api/v1/devices/fcm-token` - Remove an FCM token owned by the authenticated user
+
+Both endpoints require a bearer access token. The user ID is taken from the authenticated session; token values are never returned.
+
+```bash
+curl -X POST http://localhost:5000/api/v1/devices/fcm-token \
+  -H "Authorization: Bearer <access-token>" \
+  -H "Content-Type: application/json" \
+  -d '{"fcm_token":"<fcm-registration-token>","device_type":"ANDROID"}'
+```
+
+```json
+{"success":true,"data":{"registered":true}}
+```
+
+Send `previous_fcm_token` with a new token when rotating a token. Delete a token with `DELETE /api/v1/devices/fcm-token` and a JSON body containing `fcm_token`.
+
 ### Learning Base
 - `GET /api/v1/learning/modules` - List learning modules
 - `POST /api/v1/learning/modules` - Create learning module (System Admin only)
@@ -150,17 +171,19 @@ JWT_REFRESH_EXPIRES_IN=30d
 PASSWORD_RESET_EXPIRES_IN=1h
 FRONTEND_URL=<your-frontend-url>
 CORS_ORIGIN=*
+FIREBASE_SERVICE_ACCOUNT_JSON=<service-account-json-from-secret-manager>
+FIREBASE_PROJECT_ID=<firebase-project-id>
 ```
+
+FCM is optional. Configure the service-account JSON as a protected secret, or configure Google Application Default Credentials via `GOOGLE_APPLICATION_CREDENTIALS`; never commit Firebase credentials. The new user-device migration is not run automatically and must be applied through the approved database migration process before using these endpoints.
 
 ### Build Command on Render
 
 ```
-npm install && npm run migrate
+npm install
 ```
 
-This will install dependencies and run database migrations (including creating the admin user) on every deployment.
-
-The migration is idempotent - it will skip creating the admin user if they already exist, so it's safe to run on every deployment.
+Apply database migrations separately through the approved migration process; do not include migration execution in the build or start command.
 
 ### Start Command
 

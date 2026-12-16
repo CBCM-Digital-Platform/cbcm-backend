@@ -31,6 +31,8 @@ const env = {
   BREVO_API_KEY: process.env.BREVO_API_KEY || '',
   BREVO_SENDER_EMAIL: process.env.BREVO_SENDER_EMAIL || '',
   BREVO_SENDER_NAME: process.env.BREVO_SENDER_NAME || '',
+  FIREBASE_SERVICE_ACCOUNT_JSON: process.env.FIREBASE_SERVICE_ACCOUNT_JSON || '',
+  FIREBASE_PROJECT_ID: String(process.env.FIREBASE_PROJECT_ID || '').trim(),
   CORS_ORIGIN: process.env.CORS_ORIGIN || '*',
   JITSI_PUBLIC_MODE: process.env.JITSI_PUBLIC_MODE === 'true' && process.env.NODE_ENV !== 'production',
   JITSI_DOMAIN: process.env.JITSI_DOMAIN || '',
