@@ -3,6 +3,7 @@ const AppError = require('../errors/app-error');
 const { Op } = require('sequelize');
 const { User } = require('../models');
 const Role = require('../enums/role.enum');
+const pushNotificationsService = require('./push-notifications.service');
 
 const EVENT_DEFINITIONS = Object.freeze({
 	'user.account_created': ['user_account_created', 'User account created', 'A user account has been created.', ['admin', 'facility_admin']],
@@ -110,7 +111,7 @@ const createNotifications = async ({
 	if (normalizedUserIds.length === 0) return [];
 
 	const createdAt = new Date();
-	return repository.createNotifications(normalizedUserIds.map((userId) => ({
+	const createdNotifications = await repository.createNotifications(normalizedUserIds.map((userId) => ({
 		user_id: userId,
 		type: type.trim(),
 		title: title.trim(),
@@ -121,6 +122,15 @@ const createNotifications = async ({
 		event_key: eventKey,
 		created_at: createdAt,
 	})), transaction ? { transaction } : {});
+
+	const dispatchPush = () => {
+		void Promise.resolve().then(() => pushNotificationsService.sendNotifications(createdNotifications)).catch((error) => {
+			console.error('Push notification dispatch failed:', error.code || error.name || 'UNKNOWN');
+		});
+	};
+	if (transaction && typeof transaction.afterCommit === 'function') transaction.afterCommit(dispatchPush);
+	else dispatchPush();
+	return createdNotifications;
 };
 
 const createNotification = async ({ userId, ...notification }) => {

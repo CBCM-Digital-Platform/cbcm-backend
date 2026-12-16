@@ -6,6 +6,7 @@ const attemptsService = require('../services/exam-attempts.service');
 const postTestReviewService = require('../services/exam-post-test-review.service');
 const answerKeyService = require('../services/exam-answer-key.service');
 const postTestAccessService = require('../services/exam-post-test-access.service');
+const examDiscoveryService = require('../services/exam-discovery.service');
 const { toPostTestAccessStatus, toPostTestAccessGrant } = require('../dtos/response/exam-post-test-access.response.dto');
 const { successResponse } = require('../utils/response.util');
 const controllerError = require('../utils/controller-error.util');
@@ -140,6 +141,14 @@ async function list(req, res) {
 	catch (error) { return controllerError(res, error, 'Unable to list Exams.'); }
 }
 
+async function available(req, res) {
+	try {
+		return successResponse(res, 200, await examDiscoveryService.getAvailableExams(req.user));
+	} catch (error) {
+		return controllerError(res, error, 'Unable to discover available examinations.');
+	}
+}
+
 async function get(req, res) {
 	try { return successResponse(res, 200, await managementService.getExam(req.params.examId, req.user)); }
 	catch (error) { return controllerError(res, error, 'Unable to retrieve the Exam.'); }
@@ -207,5 +216,5 @@ module.exports = {
 	importCsv, getQuestions, publish, authorize, list, get, remove, myResults,
 	answerKey, updateAnswerKey, postTestAccessStatus, grantPostTestAccess,
 	configureDuration, startAttempt, getAttempt, getAttemptStatus, saveAttemptAnswer, submitAttempt,
-	postTestReview,
+	postTestReview, available,
 };

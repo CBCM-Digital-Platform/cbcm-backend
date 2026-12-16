@@ -3711,6 +3711,8 @@ tags:
     description: Track learning content progress and confirm module completion.
   - name: Exams
     description: Examination import and question retrieval for PRE_TEST and POST_TEST stages.
+  - name: Devices
+    description: Authenticated device-token registration for push notifications.
   - name: Notifications
     description: Notifications belonging to the authenticated user.
   - name: Certificates
@@ -5442,6 +5444,110 @@ paths:
     servers:
       - url: http://localhost:5000/api/v1
         description: Local development server
+  /api/v1/devices/fcm-token:
+    post:
+      tags: [Devices]
+      summary: Register or update an authenticated user's FCM device token
+      description: The user is derived from the access token. A token already associated with another account is atomically reassigned to the authenticated user. Tokens are never returned.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [fcm_token, device_type]
+              properties:
+                fcm_token:
+                  type: string
+                  minLength: 1
+                  maxLength: 4096
+                  description: FCM registration token for this app installation.
+                  example: FCM_REGISTRATION_TOKEN
+                device_type:
+                  type: string
+                  enum: [ANDROID, IOS]
+                  example: ANDROID
+                previous_fcm_token:
+                  type: string
+                  maxLength: 4096
+                  description: Optional previous token to remove for this authenticated user when the token rotates.
+              additionalProperties: false
+      responses:
+        '200':
+          description: Device token registered or updated; the token is not included in the response.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: object
+                    properties:
+                      registered:
+                        type: boolean
+                        example: true
+              example:
+                success: true
+                data:
+                  registered: true
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/ServerError'
+    delete:
+      tags: [Devices]
+      summary: Delete an FCM token owned by the authenticated user
+      description: Deletes only the matching token belonging to the authenticated user. The token is never returned.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [fcm_token]
+              properties:
+                fcm_token:
+                  type: string
+                  minLength: 1
+                  maxLength: 4096
+                  example: FCM_REGISTRATION_TOKEN
+              additionalProperties: false
+      responses:
+        '200':
+          description: Token deletion result; deleting a missing or other user's token is safe.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: object
+                    properties:
+                      deleted:
+                        type: boolean
+                        example: true
+              example:
+                success: true
+                data:
+                  deleted: true
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/ServerError'
   /api/v1/notifications:
     get:
       tags: [Notifications]
