@@ -34,7 +34,7 @@ function toAvailableStage(set, activeAttempt) {
 	};
 }
 
-function toExamMetadata(exam, stages) {
+function toExamMetadata(exam, stages, submittedStages) {
 	return {
 		id: Number(exam.id),
 		title: exam.title,
@@ -52,6 +52,7 @@ function toExamMetadata(exam, stages) {
 			name: exam.thematicArea.name,
 		} : null,
 		stages,
+		...(submittedStages.length ? { submittedStages } : {}),
 	};
 }
 
@@ -77,12 +78,16 @@ async function getAvailableExams(actor) {
 		}
 
 		const availableStages = [];
+		const submittedStages = [];
 		for (const stage of STAGES) {
 			const [submission, activeAttempt] = await Promise.all([
 				attemptsRepository.findSubmission({ examId: exam.id, menteeId, stage }),
 				attemptsRepository.findActiveAttempt({ examId: exam.id, menteeId, stage }),
 			]);
-			if (submission) continue;
+			if (submission) {
+				submittedStages.push(stage);
+				continue;
+			}
 
 			if (activeAttempt) {
 				if (new Date(activeAttempt.deadline_at).getTime() > Date.now()) {
@@ -104,7 +109,9 @@ async function getAvailableExams(actor) {
 			availableStages.push(toAvailableStage(set, false));
 		}
 
-		if (availableStages.length) availableExams.push(toExamMetadata(exam, availableStages));
+		if (availableStages.length || submittedStages.length) {
+			availableExams.push(toExamMetadata(exam, availableStages, submittedStages));
+		}
 	}
 
 	return availableExams;
