@@ -167,16 +167,19 @@ test('PRE_TEST is available before learning completion while POST_TEST follows f
 	}
 });
 
-test('hides submitted stages and mentee scopes that fail the existing assignment checks', async () => {
+test('keeps submitted exam IDs addressable without advertising submitted stages as available', async () => {
 	const otherExam = { ...exam, id: 13, questionSets: exam.questionSets };
 	const state = setup({
 		exams: [exam, otherExam],
-		ready: true,
 		submitted: ['12:PRE_TEST', '12:POST_TEST'],
 		invalidScopeIds: [13],
 	});
 	try {
-		assert.deepEqual(await getAvailableExams(actor), []);
+		const result = await getAvailableExams(actor);
+		assert.equal(result.length, 1);
+		assert.equal(result[0].id, 12);
+		assert.deepEqual(result[0].stages, []);
+		assert.deepEqual(result[0].submittedStages, ['PRE_TEST', 'POST_TEST']);
 		assert.deepEqual(state.captured.scopes, [{ actorId: 7, examId: 12 }, { actorId: 7, examId: 13 }]);
 	} finally { state.restore(); }
 });

@@ -7,7 +7,8 @@ const examsRepository = require('../../src/repositories/exams.repository');
 const attemptsRepository = require('../../src/repositories/exam-attempts.repository');
 const eligibilityService = require('../../src/services/exam-eligibility.service');
 const attemptsService = require('../../src/services/exam-attempts.service');
-const { validateAnswers } = require('../../src/services/exam-submission.service');
+const submissionService = require('../../src/services/exam-submission.service');
+const { validateAnswers } = submissionService;
 const {
 	parseDurationConfiguration,
 	parseAnswerUpdate,
@@ -195,6 +196,98 @@ test('answer saves enforce optimistic revisions and the attempt deadline', async
 		restoreEligibility();
 		restoreRepository();
 		restoreExams();
+		restoreModels();
+	}
+});
+
+test('submitting timed PRE_TEST preserves the legacy result workflow and exam ID', async () => {
+	const now = new Date();
+	const attempt = {
+		id: 601,
+		exam_id: 12,
+		question_set_id: 30,
+		mentee_id: actor.id,
+		stage: 'PRE_TEST',
+		status: 'IN_PROGRESS',
+		duration_minutes: 45,
+		started_at: new Date(now.getTime() - 30_000),
+		deadline_at: new Date(now.getTime() + 60_000),
+	};
+	const questionSet = {
+		id: 30,
+		pass_percentage: 50,
+		questions: [{
+			id: 101,
+			marks: 1,
+			options: [{ id: 1001 }],
+			answerKey: { correct_option_id: 1001 },
+		}],
+	};
+	const stored = { submission: null, answers: [], result: null, submissionWrites: 0, resultWrites: 0 };
+	const restoreModels = replace(models.sequelize, {
+		transaction: async (callback) => callback({ LOCK: { UPDATE: 'UPDATE' } }),
+	});
+	const restoreLearningModules = replace(models.LearningModule, {
+		findAll: async () => [],
+	});
+	const restoreExams = replace(examsRepository, {
+		findExamById: async () => exam,
+		findSubmission: async ({ stage }) => (stage === stored.submission?.stage ? stored.submission : null),
+		findQuestionSetForPublication: async () => ({ is_published: true, is_authorized: true }),
+		findPostTestAccessGrant: async () => ({ id: 9 }),
+		findMenteeSubmissionResults: async () => (stored.result ? [stored.result] : []),
+	});
+	const restoreRepository = replace(attemptsRepository, {
+		findAttemptByOwner: async () => attempt,
+		findQuestionSetForScoring: async () => questionSet,
+		findAttemptAnswers: async () => [{ question_id: 101, selected_option_id: 1001 }],
+		createSubmission: async (data) => {
+			stored.submissionWrites += 1;
+			stored.submission = { id: 55, ...data };
+			return stored.submission;
+		},
+		createSubmissionAnswers: async (rows) => { stored.answers = rows; },
+		createSubmissionResult: async (data) => {
+			stored.resultWrites += 1;
+			stored.result = { id: 700, ...data };
+			return stored.result;
+		},
+		findSubmissionForAttempt: async () => stored.submission,
+		findSubmissionResultForAttempt: async () => stored.result,
+		updateAttempt: async (_record, values) => Object.assign(attempt, values),
+	});
+	const restoreEligibility = replace(eligibilityService, {
+		assertMenteeExamScope: async () => true,
+		assertExamEligibility: async () => true,
+	});
+
+	try {
+		const submitted = await attemptsService.submitAttempt({ examId: 12, attemptId: 601, actor });
+		assert.equal(submitted.examId, 12);
+		assert.equal(submitted.stage, 'PRE_TEST');
+		assert.equal(submitted.status, 'SUBMITTED');
+		assert.equal(stored.submission.attempt_session_id, 601);
+		assert.equal(stored.submission.stage, 'PRE_TEST');
+		assert.equal(stored.result.submission_id, stored.submission.id);
+		assert.equal(stored.answers.length, 1);
+
+		const results = await submissionService.getMyResults({ examId: submitted.examId, actor });
+		assert.deepEqual(results.results.map(({ stage, percentage }) => ({ stage, percentage })), [
+			{ stage: 'PRE_TEST', percentage: 100 },
+		]);
+
+		const readiness = await eligibilityService.getPostTestReadiness({ actor, exam });
+		assert.equal(readiness.preTestSubmitted, true);
+		assert.equal(readiness.moduleCompletion.complete, true);
+
+		await attemptsService.submitAttempt({ examId: 12, attemptId: 601, actor });
+		assert.equal(stored.submissionWrites, 1);
+		assert.equal(stored.resultWrites, 1);
+	} finally {
+		restoreEligibility();
+		restoreRepository();
+		restoreExams();
+		restoreLearningModules();
 		restoreModels();
 	}
 });

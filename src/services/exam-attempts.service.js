@@ -509,6 +509,8 @@ async function submitAttempt({ examId, attemptId, actor }) {
 		await syncPostTestResult(finalized.exam, finalized.submissionResult);
 	}
 	return {
+		examId: Number(finalized.attempt.exam_id),
+		stage: finalized.attempt.stage,
 		attemptId: Number(finalized.attempt.id),
 		status: finalized.attempt.status,
 		submittedAt: finalized.attempt.submitted_at,
