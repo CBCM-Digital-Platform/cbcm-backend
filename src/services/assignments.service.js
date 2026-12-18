@@ -1,6 +1,6 @@
 // src/services/assignments.service.js
 // Assignment service for managing mentor-mentee assignments
-const { Assignment, User, Facility, MentorshipCycle, ThematicArea, CycleFacility, CycleThematicArea, sequelize } = require('../models');
+const { Assignment, User, Facility, MentorshipCycle, ThematicArea, CycleFacility, CycleThematicArea, ClinicalEncounter, sequelize } = require('../models');
 const AppError = require('../errors/app-error');
 const { canAccessFacility, canAccessUser } = require('../constants/roles.constants');
 const AssignmentStatus = require('../enums/assignment-status.enum');
@@ -296,6 +296,25 @@ async function unassignAssignment(id, actor) {
 	return toAssignmentResponse(updated);
 }
 
+async function deleteAssignment(id, actor) {
+	const assignment = await repository.findById(id);
+	if (!assignment) throw new AppError('Assignment was not found.', 404, 'ASSIGNMENT_NOT_FOUND');
+
+	// Enforce facility scope for Facility Admin
+	if (actor && actor.role === 'facility_admin' && !canAccessFacility(actor, assignment.facility_id)) {
+		throw new AppError('You do not have permission to delete this assignment.', 403, 'FORBIDDEN');
+	}
+
+	// Assignments referenced by clinical encounters must be cancelled, not deleted
+	const encounterCount = await ClinicalEncounter.count({ where: { assignment_id: id } });
+	if (encounterCount > 0) {
+		throw new AppError('Cannot delete assignment: it has recorded clinical encounters. Unassign it instead.', 409, 'ASSIGNMENT_IN_USE');
+	}
+
+	await sequelize.transaction((transaction) => repository.destroy(id, { transaction }));
+	return { id: Number(id), deleted: true };
+}
+
 async function getMenteeAssignments(menteeId, actor) {
 	const mentee = await User.findByPk(menteeId);
 	if (!mentee) throw new AppError('Mentee was not found.', 404, 'MENTEE_NOT_FOUND');
@@ -342,6 +361,7 @@ module.exports = {
 	updateAssignment,
 	updateAssignmentStatus,
 	unassignAssignment,
+	deleteAssignment,
 	getMenteeAssignments,
 	getMentorAssignments,
 	toAssignmentResponse,

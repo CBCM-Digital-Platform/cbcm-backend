@@ -39,4 +39,12 @@ async function update(req, res) {
 	}
 }
 
-module.exports = { list, getById, create, update };
+async function remove(req, res) {
+	try {
+		return successResponse(res, 200, await service.deleteFacility(Number(req.params.id)));
+	} catch (error) {
+		return controllerError(res, error, 'Unable to delete the facility.');
+	}
+}
+
+module.exports = { list, getById, create, update, remove };
