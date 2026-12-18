@@ -206,6 +206,43 @@ async function findExamsForMentor(mentorId) {
 	});
 }
 
+async function findExamsForMentee({ menteeId, facilityId }) {
+	const assignments = await Assignment.findAll({
+		where: {
+			mentee_id: menteeId,
+			facility_id: facilityId,
+			status: { [Op.in]: ['assigned', 'active'] },
+			unassigned_at: null,
+			cycle_id: { [Op.ne]: null },
+			thematic_area_id: { [Op.ne]: null },
+		},
+		attributes: ['cycle_id', 'thematic_area_id'],
+	});
+	const scopes = [...new Map(assignments.map((assignment) => {
+		const cycleId = Number(assignment.cycle_id);
+		const thematicAreaId = Number(assignment.thematic_area_id);
+		return [`${cycleId}:${thematicAreaId}`, { cycle_id: cycleId, thematic_area_id: thematicAreaId }];
+	})).values()];
+	if (!scopes.length) return [];
+
+	return Exam.findAll({
+		where: { canonical_exam_id: null, [Op.or]: scopes },
+		attributes: ['id', 'title', 'description', 'cycle_id', 'thematic_area_id'],
+		include: [
+			cycleScopeInclude(facilityId),
+			{ model: ThematicArea, as: 'thematicArea', attributes: ['id', 'code', 'name'] },
+			{
+				model: ExamQuestionSet,
+				as: 'questionSets',
+				where: { stage: { [Op.in]: ['PRE_TEST', 'POST_TEST'] } },
+				required: false,
+				attributes: ['id', 'stage', 'version', 'total_questions', 'total_marks', 'duration_minutes', 'is_published', 'is_authorized'],
+			},
+		],
+		order: [[{ model: ExamQuestionSet, as: 'questionSets' }, 'version', 'DESC'], ['created_at', 'DESC'], ['id', 'DESC']],
+	});
+}
+
 async function findExamDetailsById(id, { facilityId } = {}) {
 	const canonicalExamId = await resolveCanonicalExamId(id);
 	if (canonicalExamId == null) return null;
@@ -366,6 +403,7 @@ module.exports = {
 	deleteExamTree,
 	findExams,
 	findExamsForMentor,
+	findExamsForMentee,
 	findExamDetailsById,
 	findMentorExamAssignment,
 	findMentorMenteeExamAssignment,

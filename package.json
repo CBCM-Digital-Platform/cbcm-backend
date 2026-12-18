@@ -8,7 +8,7 @@
   "scripts": {
     "start": "node src/server.js",
     "dev": "node --watch src/server.js",
-    "test": "node --test tests/unit/messaging.test.js tests/unit/learning.test.js tests/unit/sessions.test.js tests/unit/storage.test.js tests/unit/upload.test.js tests/unit/uploads-api.test.js tests/unit/resources.test.js tests/unit/landing-page.test.js tests/unit/ai-gemini.test.js tests/unit/ai-chat.test.js tests/unit/ai-safety.test.js tests/unit/ai-validators.test.js tests/unit/ai-rate-limiter.test.js tests/unit/ai-rag-retriever.test.js tests/unit/text-chunker.test.js tests/unit/ai-upload.test.js tests/unit/thematic-areas.test.js tests/unit/user-thematic-area.test.js tests/unit/exam-import.test.js tests/unit/exam-submission.test.js",
+    "test": "node --test tests/unit/devices.test.js tests/unit/notifications.test.js tests/unit/messaging.test.js tests/unit/learning.test.js tests/unit/sessions.test.js tests/unit/storage.test.js tests/unit/upload.test.js tests/unit/uploads-api.test.js tests/unit/resources.test.js tests/unit/landing-page.test.js tests/unit/ai-gemini.test.js tests/unit/ai-chat.test.js tests/unit/ai-safety.test.js tests/unit/ai-validators.test.js tests/unit/ai-rate-limiter.test.js tests/unit/ai-rag-retriever.test.js tests/unit/text-chunker.test.js tests/unit/ai-upload.test.js tests/unit/thematic-areas.test.js tests/unit/user-thematic-area.test.js tests/unit/exam-import.test.js tests/unit/exam-submission.test.js",
     "test:swagger": "node --test tests/unit/swagger.test.js tests/unit/exam-swagger.test.js",
     "test:learning": "node --test tests/unit/learning.test.js tests/unit/thematic-areas.test.js tests/unit/assessment-exam-sync.test.js",
     "test:messaging": "node --test tests/unit/messaging.test.js",
@@ -22,7 +22,8 @@
     "migrate": "node node_modules/sequelize-cli/lib/sequelize db:migrate",
     "migrate:production": "node node_modules/sequelize-cli/lib/sequelize db:migrate --env production",
     "migrate:undo": "node node_modules/sequelize-cli/lib/sequelize db:migrate:undo",
-    "test:resources": "node --test tests/unit/resources.test.js tests/unit/resource-exam-content-security.test.js",
+    "test:resources": "node --test tests/unit/resources.test.js tests/unit/resource-exam-content-security.test.js tests/unit/resources-category.test.js",
+    "test:practical-checklists": "node --test tests/unit/practical-checklists-module.test.js tests/unit/practical-checklist-import.test.js",
     "test:exam": "node --test tests/unit/exam-import.test.js tests/unit/exam-questions.test.js tests/unit/exam-publication.test.js tests/unit/exam-eligibility.test.js tests/unit/exam-post-test-access.test.js tests/unit/exam-answer-key.test.js tests/unit/exam-management.test.js tests/unit/exam-submission.test.js tests/unit/exam-attempts.test.js tests/unit/exam-post-test-review.test.js tests/unit/exam-deletion.test.js",
     "test:ai": "node --test tests/unit/ai-gemini.test.js tests/unit/ai-chat.test.js tests/unit/ai-rag-retriever.test.js tests/unit/ai-rate-limiter.test.js tests/unit/ai-safety.test.js tests/unit/ai-validators.test.js tests/unit/ai-upload.test.js tests/unit/text-chunker.test.js"
   },
@@ -40,6 +41,7 @@
     "dotenv": "^18.0.3",
     "express": "^5.2.1",
     "express-validator": "^7.3.2",
+    "firebase-admin": "^13.10.0",
     "js-yaml": "^5.4.3",
     "jsonwebtoken": "^9.0.3",
     "mammoth": "^1.13.0",

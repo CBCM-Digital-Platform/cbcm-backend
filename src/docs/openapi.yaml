@@ -2481,7 +2481,8 @@ components:
         Create a Resource after uploading its file with POST /api/v1/uploads.
         Use snake_case request property names. Participant Manuals and
         Facilitator Guides belong to a thematic area and omit module_id;
-        PowerPoint Presentations remain module-specific.
+        PowerPoint Presentations remain module-specific. Practical assessment
+        checklists are managed through the Practical Checklist CSV Import API.
       required:
         - title
         - type
@@ -2537,7 +2538,7 @@ components:
           example: 1
         module_id:
           type: integer
-          description: Required for module-specific resources; omit for Participant Manuals and Facilitator Guides.
+          description: Required for module-specific resources, including PowerPoint Presentations; omit for Participant Manuals and Facilitator Guides.
           example: 2
         file_id:
           type: integer
@@ -3710,6 +3711,8 @@ tags:
     description: Track learning content progress and confirm module completion.
   - name: Exams
     description: Examination import and question retrieval for PRE_TEST and POST_TEST stages.
+  - name: Devices
+    description: Authenticated device-token registration for push notifications.
   - name: Notifications
     description: Notifications belonging to the authenticated user.
   - name: Certificates
@@ -5563,6 +5566,110 @@ paths:
     servers:
       - url: http://localhost:5000/api/v1
         description: Local development server
+  /api/v1/devices/fcm-token:
+    post:
+      tags: [Devices]
+      summary: Register or update an authenticated user's FCM device token
+      description: The user is derived from the access token. A token already associated with another account is atomically reassigned to the authenticated user. Tokens are never returned.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [fcm_token, device_type]
+              properties:
+                fcm_token:
+                  type: string
+                  minLength: 1
+                  maxLength: 4096
+                  description: FCM registration token for this app installation.
+                  example: FCM_REGISTRATION_TOKEN
+                device_type:
+                  type: string
+                  enum: [ANDROID, IOS]
+                  example: ANDROID
+                previous_fcm_token:
+                  type: string
+                  maxLength: 4096
+                  description: Optional previous token to remove for this authenticated user when the token rotates.
+              additionalProperties: false
+      responses:
+        '200':
+          description: Device token registered or updated; the token is not included in the response.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: object
+                    properties:
+                      registered:
+                        type: boolean
+                        example: true
+              example:
+                success: true
+                data:
+                  registered: true
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/ServerError'
+    delete:
+      tags: [Devices]
+      summary: Delete an FCM token owned by the authenticated user
+      description: Deletes only the matching token belonging to the authenticated user. The token is never returned.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [fcm_token]
+              properties:
+                fcm_token:
+                  type: string
+                  minLength: 1
+                  maxLength: 4096
+                  example: FCM_REGISTRATION_TOKEN
+              additionalProperties: false
+      responses:
+        '200':
+          description: Token deletion result; deleting a missing or other user's token is safe.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: object
+                    properties:
+                      deleted:
+                        type: boolean
+                        example: true
+              example:
+                success: true
+                data:
+                  deleted: true
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/ServerError'
   /api/v1/notifications:
     get:
       tags: [Notifications]
@@ -7345,7 +7452,7 @@ paths:
   /api/v1/resources:
     get:
       summary: List learning resources
-      description: Retrieves resources with category and examination-stage filters. Participant Manuals and Facilitator Guides are thematic-area resources and can be filtered by thematic_area_id without a module_id. Mentors need an active thematic-area assignment; module-specific resources additionally require a published, authorized module. Mentees can access Participant Manuals with an active thematic-area assignment, but cannot access Facilitator Guides or Answer Keys.
+      description: Retrieves resources with category and examination-stage filters. Participant Manuals and Facilitator Guides are thematic-area resources and can be filtered by thematic_area_id without a module_id. PowerPoint Presentations are module-specific resources. Practical assessment checklists are managed through the Practical Checklist CSV Import API, not as learning resources. Mentors need an active thematic-area assignment; module-specific resources additionally require a published, authorized module. Mentees can access Participant Manuals with an active thematic-area assignment and assigned module-specific resources, but cannot access Facilitator Guides or Answer Keys.
       tags:
         - Resources
       security:
@@ -7415,7 +7522,7 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
     post:
       summary: Create a learning resource
-      description: Creates a Resource referencing an existing Upload. Only System Admin can create resources. Participant Manuals and Facilitator Guides belong to a thematic area and omit module_id; PowerPoint Presentations remain module-specific. Use PATCH to replace the current thematic-area manual or guide instead of creating duplicates.
+      description: Creates a Resource referencing an existing Upload. Only System Admin can create resources. Participant Manuals and Facilitator Guides belong to a thematic area and omit module_id; PowerPoint Presentations remain module-specific. Practical assessment checklists must use the Practical Checklist CSV Import API and are not learning resources. Use PATCH to replace the current thematic-area manual or guide instead of creating duplicates.
       tags:
         - Resources
       security:
@@ -7490,7 +7597,7 @@ paths:
   /api/v1/resources/{id}:
     get:
       summary: Get learning resource details
-      description: Retrieves Resource metadata and associated file details. Facility Admin reads are facility-scoped; mentors need an active thematic-area assignment for Participant Manuals and Facilitator Guides, and an authorized published module for PowerPoint Presentations. Mentees can access Participant Manuals only with an active thematic-area assignment and cannot access Facilitator Guides.
+      description: Retrieves Resource metadata and associated file details. Facility Admin reads are facility-scoped; mentors need an active thematic-area assignment for Participant Manuals and Facilitator Guides, and an authorized published module for PowerPoint Presentations. Mentees can access Participant Manuals with an active thematic-area assignment and assigned module-specific resources, but cannot access Facilitator Guides.
       tags:
         - Resources
       security:
@@ -7530,7 +7637,7 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
     patch:
       summary: Update a learning resource
-      description: Updates resource metadata, material category, or required status. Participant Manuals and Facilitator Guides remain thematic-area resources; PowerPoint Presentations remain module-specific.
+      description: Updates resource metadata, material category, or required status. Participant Manuals and Facilitator Guides remain thematic-area resources; PowerPoint Presentations remain module-specific. Practical assessment checklists are not learning resources.
       tags:
         - Resources
       security:

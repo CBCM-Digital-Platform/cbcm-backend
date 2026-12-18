@@ -3,6 +3,7 @@ const models = require('../models');
 const createNotifications = (notifications, options = {}) => models.Notification.bulkCreate(notifications, {
 		...options,
 		ignoreDuplicates: true,
+		returning: true,
 	});
 
 const listNotificationsForUser = (userId) => models.Notification.findAll({

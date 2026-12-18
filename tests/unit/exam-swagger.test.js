@@ -15,6 +15,7 @@ describe('Dedicated Exam Swagger documentation', () => {
     assert.equal(doc.info.title, 'CBCM Examination Management System API');
     assert.ok(doc.paths['/api/v1/exams/{examId}'].delete);
     assert.deepEqual(Object.keys(doc.paths).sort(), [
+      '/api/v1/exams/available',
       '/api/v1/exams/{examId}/attempts',
       '/api/v1/exams/{examId}/attempts/{attemptId}',
       '/api/v1/exams/{examId}/attempts/{attemptId}/answers/{questionId}',
@@ -71,6 +72,7 @@ describe('Dedicated Exam Swagger documentation', () => {
     });
 
     const protectedOperations = [
+      [doc.paths['/api/v1/exams/available'].get, 'GET available exams'],
       [doc.paths['/api/v1/exams/questions'].get, 'GET questions'],
       [doc.paths['/api/v1/exams/{examId}/question-sets/{questionSetId}/duration'].post, 'POST duration'],
       [doc.paths['/api/v1/exams/{examId}/question-sets/{questionSetId}/duration'].put, 'PUT duration'],
@@ -96,6 +98,12 @@ describe('Dedicated Exam Swagger documentation', () => {
       assert.deepEqual(operation.security, [{ bearerAuth: [] }], `${label} should declare bearer security`);
     }
     assert.match(doc.paths['/api/v1/exams/{examId}/{stage}/answer-key'].get.description, /Facility Admins, mentors, and mentees are denied/);
+    assert.equal(
+      doc.paths['/api/v1/exams/available'].get.responses['200'].content['application/json'].schema.$ref,
+      '#/components/schemas/AvailableExamsResponse',
+    );
+    assert.equal(doc.components.schemas.AvailableExamsResponse.properties.data.items.properties.stages.items.properties.questions, undefined);
+    assert.equal(doc.paths['/api/v1/exams/questions'].get.parameters.find((parameter) => parameter.name === 'attempt_id').required, true);
     assert.match(doc.paths['/api/v1/exams/{examId}/mentees/{menteeId}/grant-post-test-access'].post.description, /PRE_TEST.*required published modules.*published and authorized/);
     assert.match(doc.paths['/api/v1/exams/{examId}/attempts/{attemptId}'].get.description, /Answer keys are never returned/);
     assert.equal(

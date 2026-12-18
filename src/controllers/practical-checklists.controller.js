@@ -67,4 +67,16 @@ async function remove(req, res) {
 	}
 }
 
-module.exports = { list, getById, create, update, publish, archive, remove };
+async function importCsv(req, res) {
+	try {
+		return successResponse(res, 201, await service.importChecklistFromCsv({
+			actor: req.user,
+			metadata: req.practicalChecklistMetadata,
+			upload: req.practicalChecklistCsvUpload,
+		}));
+	} catch (error) {
+		return controllerError(res, error, 'Unable to import the practical checklist.');
+	}
+}
+
+module.exports = { list, getById, create, update, publish, archive, remove, importCsv };

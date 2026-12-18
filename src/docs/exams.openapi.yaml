@@ -12,6 +12,41 @@ tags:
 security:
   - bearerAuth: []
 paths:
+  /api/v1/exams/available:
+    get:
+      tags: [Exams]
+      summary: Discover examinations currently available to the authenticated mentee
+      description: Returns only exams assigned to the authenticated mentee and stages that can be started or resumed. PRE_TEST requires a valid assignment scope and a published, authorized question set with configured duration. POST_TEST additionally reuses the existing PRE_TEST, confirmed required learning completion, published/authorized question-set, and mentor-granted access rules. Submitted stages and question/answer-key content are never returned.
+      operationId: getAvailableExams
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: The authenticated mentee's currently available exams and stages.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AvailableExamsResponse'
+              example:
+                success: true
+                data:
+                  - id: 12
+                    title: Family Planning Knowledge Exam
+                    description: Knowledge assessment for the current cycle.
+                    cycleId: 3
+                    thematicAreaId: 2
+                    cycle: { id: 3, name: 2026 Cycle, status: ACTIVE }
+                    thematicArea: { id: 2, code: FP, name: Family Planning }
+                    stages:
+                      - stage: PRE_TEST
+                        version: 1
+                        totalQuestions: 20
+                        totalMarks: 20
+                        durationMinutes: 45
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
   /api/v1/exams/questions:
     get:
       tags: [Exams]
@@ -729,6 +764,48 @@ components:
       scheme: bearer
       bearerFormat: JWT
   schemas:
+    AvailableExamsResponse:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, example: true }
+        data:
+          type: array
+          items:
+            type: object
+            required: [id, title, cycleId, thematicAreaId, stages]
+            properties:
+              id: { type: integer, example: 12 }
+              title: { type: string, example: Family Planning Knowledge Exam }
+              description: { type: string, nullable: true }
+              cycleId: { type: integer, example: 3 }
+              thematicAreaId: { type: integer, example: 2 }
+              cycle:
+                type: object
+                nullable: true
+                properties:
+                  id: { type: integer, example: 3 }
+                  name: { type: string, example: 2026 Cycle }
+                  status: { type: string, example: ACTIVE }
+              thematicArea:
+                type: object
+                nullable: true
+                properties:
+                  id: { type: integer, example: 2 }
+                  code: { type: string, example: FP }
+                  name: { type: string, example: Family Planning }
+              stages:
+                type: array
+                items:
+                  type: object
+                  required: [stage, version, totalQuestions, totalMarks, durationMinutes]
+                  properties:
+                    stage: { type: string, enum: [PRE_TEST, POST_TEST], example: PRE_TEST }
+                    version: { type: integer, example: 1 }
+                    totalQuestions: { type: integer, nullable: true, example: 20 }
+                    totalMarks: { type: number, nullable: true, example: 20 }
+                    durationMinutes: { type: integer, minimum: 1, maximum: 180, example: 45 }
+                    activeAttempt: { type: boolean, example: false }
     ExamImportRequest:
       type: object
       required: [title, stage, thematic_area_id, cycle_id, file]

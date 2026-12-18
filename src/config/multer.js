@@ -296,6 +296,42 @@ function inspectExamCsvUpload(file, { maxBytes = env.EXAM_CSV_MAX_BYTES } = {}) 
 	return { body, mimeType: declaredMime || 'text/csv', sizeBytes: body.length, originalName };
 }
 
+function inspectPracticalChecklistCsvUpload(file, { maxBytes = env.EXAM_CSV_MAX_BYTES } = {}) {
+	if (!file) throw new AppError('A CSV checklist file is required.', 400, 'FILE_REQUIRED');
+	const body = Buffer.isBuffer(file.buffer) ? file.buffer : Buffer.from(file.buffer || '');
+	if (!body.length) throw new AppError('The uploaded CSV file is empty.', 400, 'FILE_EMPTY');
+	if (body.length > maxBytes) throw new AppError('The uploaded CSV file exceeds the maximum allowed size.', 400, 'FILE_TOO_LARGE');
+	const originalName = displayNameFrom(file.originalname);
+	if (!originalName || path.extname(originalName).toLowerCase() !== '.csv') {
+		throw new AppError('Only .csv checklist files are allowed.', 400, 'FILE_TYPE_UNSUPPORTED');
+	}
+	const declaredMime = String(file.mimetype || '').trim().toLowerCase();
+	if (declaredMime && !EXAM_CSV_MIME_TYPES.has(declaredMime)) {
+		throw new AppError('Only CSV checklist files are allowed.', 400, 'FILE_TYPE_UNSUPPORTED');
+	}
+	if (body.includes(0)) throw new AppError('The uploaded file is not a valid CSV text file.', 400, 'FILE_TYPE_MISMATCH');
+	const signature = body.subarray(0, 8).toString('hex').toLowerCase();
+	if (signature.startsWith('504b0304') || signature === 'd0cf11e0a1b11ae1' || body.subarray(0, 5).toString() === '%PDF-') {
+		throw new AppError('The uploaded file is not a valid CSV text file.', 400, 'FILE_TYPE_MISMATCH');
+	}
+	const text = body.toString('utf8');
+	if (text.includes('\uFFFD')) throw new AppError('The CSV file must be valid UTF-8 text.', 400, 'FILE_TYPE_MISMATCH');
+	return { body, mimeType: declaredMime || 'text/csv', sizeBytes: body.length, originalName };
+}
+
+const practicalChecklistCsvUpload = multer({
+	storage: multer.memoryStorage(),
+	limits: { fileSize: env.EXAM_CSV_MAX_BYTES, files: 1 },
+	fileFilter: (_req, file, callback) => {
+		const name = displayNameFrom(file?.originalname);
+		const mime = String(file?.mimetype || '').trim().toLowerCase();
+		if (!name || path.extname(name).toLowerCase() !== '.csv' || (mime && !EXAM_CSV_MIME_TYPES.has(mime))) {
+			return callback(new AppError('Only .csv checklist files are allowed.', 400, 'FILE_TYPE_UNSUPPORTED'));
+		}
+		return callback(null, true);
+	},
+});
+
 const examCsvUpload = multer({
 	storage: multer.memoryStorage(),
 	limits: { fileSize: env.EXAM_CSV_MAX_BYTES, files: 1 },
@@ -322,4 +358,6 @@ module.exports = {
 	EXAM_CSV_MIME_TYPES,
 	examCsvUpload,
 	inspectExamCsvUpload,
+	practicalChecklistCsvUpload,
+	inspectPracticalChecklistCsvUpload,
 };

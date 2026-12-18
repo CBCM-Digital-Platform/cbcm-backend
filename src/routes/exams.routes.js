@@ -99,6 +99,7 @@ router.put('/:examId/question-sets/:questionSetId/duration', requireRole(SYSTEM_
 router.post('/:examId/publish', requireRole(SYSTEM_ADMIN_ROLES), validateExamId, controller.publish);
 router.post('/:examId/authorize', requireRole(SYSTEM_ADMIN_ROLES), validateExamId, controller.authorize);
 router.get('/', requireRole([Role.ADMIN, Role.MENTOR]), controller.list);
+router.get('/available', requireRole(Role.MENTEE), controller.available);
 router.get('/:examId/mentees/:menteeId/post-test-access', requireRole(Role.MENTOR), validateExamId, validateMenteeId, controller.postTestAccessStatus);
 router.post('/:examId/mentees/:menteeId/grant-post-test-access', requireRole(Role.MENTOR), validateExamId, validateMenteeId, controller.grantPostTestAccess);
 router.get('/questions', requireRole('mentee'), validateQuestionsQuery, controller.getQuestions);
