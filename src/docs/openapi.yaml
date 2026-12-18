@@ -6871,7 +6871,7 @@ paths:
   /api/v1/certificates/eligibility/{mentee_id}/{cycle_id}/{thematic_area_id}:
     get:
       summary: Check certificate eligibility
-      description: Evaluates whether a mentee is eligible for a certificate in a specific cycle and thematic area. Requires a finalized or reviewed assessment whose post-test and practical results each meet the applicable active passing rule configured by the Super Admin (the pre-test is informational and never blocks eligibility), plus satisfied prerequisites and no existing active certificate. Returns 422 NO_ACTIVE_PASSING_RULE when no applicable rule is configured.
+      description: Evaluates whether a mentee is eligible for a certificate in a specific cycle and thematic area. Requires a finalized or reviewed assessment whose post-test and practical results each meet the applicable active passing rule configured by the Super Admin (the pre-test is informational and never blocks eligibility), plus satisfied prerequisites and no existing active certificate. Assessment finalization already attempts issuance automatically; use this endpoint to verify eligibility before a manual retry through POST /api/v1/certificates. Returns 422 NO_ACTIVE_PASSING_RULE when no applicable rule is configured.
       tags:
         - Certificates
       parameters:
@@ -7112,7 +7112,7 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
     post:
       summary: Issue certificate
-      description: Issues a certificate for an eligible mentee after verifying post-test and practical assessment passes against the applicable active passing rule (pre-test is informational). Generates and stores the certificate PDF document.
+      description: Issues a certificate for an eligible mentee after verifying post-test and practical assessment passes against the applicable active passing rule (pre-test is informational). Certificates are also attempted automatically when an assessment is finalized; this endpoint remains the authorized manual issuance and recovery path — use it to retry after a technical issuance failure or to reissue (version increment) when an active certificate already exists. Generates and stores the certificate PDF document.
       tags:
         - Certificates
       security:
