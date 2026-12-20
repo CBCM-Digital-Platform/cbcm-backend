@@ -6,6 +6,7 @@ const models = require('../../src/models');
 const repository = require('../../src/repositories/exams.repository');
 const progressService = require('../../src/services/learning-resource-progress.service');
 const service = require('../../src/services/exam-post-test-access.service');
+const notificationService = require('../../src/services/notifications.service');
 const { toPostTestAccessStatus } = require('../../src/dtos/response/exam-post-test-access.response.dto');
 
 const mentor = { id: 6, role: 'mentor' };
@@ -45,8 +46,9 @@ function setup({
 		findPostTestAccessGrant: repository.findPostTestAccessGrant,
 		findMenteeSubmissionResults: repository.findMenteeSubmissionResults,
 		createPostTestAccessGrant: repository.createPostTestAccessGrant,
+		publishEventSafely: notificationService.publishEventSafely,
 	};
-	const captured = { menteeScope: null, mentorScope: null, createGrant: null, progressCalls: [], postTestResultQuery: null };
+	const captured = { menteeScope: null, mentorScope: null, createGrant: null, notificationCalls: [], committed: false, progressCalls: [], postTestResultQuery: null };
 	models.User.findByPk = async () => mentee;
 	models.CycleFacility.findOne = async () => ({ id: 1 });
 	models.CycleThematicArea.findOne = async () => ({ id: 1 });
@@ -56,7 +58,11 @@ function setup({
 		captured.progressCalls.push(query);
 		return moduleProgress;
 	};
-	models.sequelize.transaction = async (callback) => callback({ id: 'tx' });
+	models.sequelize.transaction = async (callback) => {
+		const result = await callback({ id: 'tx' });
+		captured.committed = true;
+		return result;
+	};
 	repository.findExamById = async () => exam;
 	repository.findMenteeExamAssignment = async (scope) => { captured.menteeScope = scope; return menteeAssignment; };
 	repository.findMentorMenteeExamAssignment = async (scope) => { captured.mentorScope = scope; return mentorAssignment; };
@@ -69,7 +75,12 @@ function setup({
 	};
 	repository.createPostTestAccessGrant = async (data, transaction) => {
 		captured.createGrant = { data, transaction };
-		return { ...data };
+		return { id: 44, ...data };
+	};
+	notificationService.publishEventSafely = async (event) => {
+		assert.equal(captured.committed, true);
+		captured.notificationCalls.push(event);
+		return [];
 	};
 	return {
 		captured,
@@ -89,6 +100,7 @@ function setup({
 			repository.findPostTestAccessGrant = originals.findPostTestAccessGrant;
 			repository.findMenteeSubmissionResults = originals.findMenteeSubmissionResults;
 			repository.createPostTestAccessGrant = originals.createPostTestAccessGrant;
+			notificationService.publishEventSafely = originals.publishEventSafely;
 		},
 	};
 }
@@ -196,6 +208,13 @@ test('only the assigned mentor can grant after PRE_TEST, confirmed module comple
 			granted_at: state.captured.createGrant.data.granted_at,
 		});
 		assert.equal(state.captured.createGrant.transaction.id, 'tx');
+		assert.equal(state.captured.notificationCalls.length, 1);
+		assert.deepEqual(state.captured.notificationCalls[0].userIds, [7]);
+		assert.deepEqual(state.captured.notificationCalls[0].roles, []);
+		assert.equal(state.captured.notificationCalls[0].eventType, 'exam.post_test_authorized');
+		assert.equal(state.captured.notificationCalls[0].referenceType, 'exam_post_test_access_grant');
+		assert.equal(state.captured.notificationCalls[0].referenceId, 44);
+		assert.equal(state.captured.notificationCalls[0].eventKey, 'exam-post-test-access-grant:44:authorized');
 	} finally { state.restore(); }
 });
 

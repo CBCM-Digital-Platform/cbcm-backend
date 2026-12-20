@@ -3,6 +3,7 @@ const AppError = require('../errors/app-error');
 const Role = require('../enums/role.enum');
 const examsRepository = require('../repositories/exams.repository');
 const { assertMenteeExamScope, getPostTestReadiness } = require('./exam-eligibility.service');
+const notificationService = require('./notifications.service');
 
 function assertMentor(actor) {
 	if (String(actor?.role || '').toLowerCase() !== Role.MENTOR) {
@@ -90,7 +91,7 @@ async function getPostTestAccessStatus({ examId, menteeId, actor }) {
 async function grantPostTestAccess({ examId, menteeId, actor }) {
 	assertMentor(actor);
 	try {
-		return await sequelize.transaction(async (transaction) => {
+		const granted = await sequelize.transaction(async (transaction) => {
 			const { exam, menteeActor } = await loadScopedMentee({ examId, menteeId, mentor: actor, transaction });
 			const readiness = await getPostTestReadiness({ actor: menteeActor, exam, transaction });
 			if (readiness.accessGrant) {
@@ -111,15 +112,29 @@ async function grantPostTestAccess({ examId, menteeId, actor }) {
 				granted_at: grantedAt,
 			}, transaction);
 			return {
-				examId: Number(exam.id),
-				menteeId: Number(menteeActor.id),
-				mentorId: Number(actor.id),
-				facilityId: Number(menteeActor.facility_id),
-				cycleId: Number(exam.cycle_id),
-				thematicAreaId: Number(exam.thematic_area_id),
-				grantedAt: grant.granted_at || grantedAt,
+				grant,
+				response: {
+					examId: Number(exam.id),
+					menteeId: Number(menteeActor.id),
+					mentorId: Number(actor.id),
+					facilityId: Number(menteeActor.facility_id),
+					cycleId: Number(exam.cycle_id),
+					thematicAreaId: Number(exam.thematic_area_id),
+					grantedAt: grant.granted_at || grantedAt,
+				},
 			};
 		});
+		await notificationService.publishEventSafely({
+			eventType: 'exam.post_test_authorized',
+			eventKey: `exam-post-test-access-grant:${granted.grant.id}:authorized`,
+			referenceType: 'exam_post_test_access_grant',
+			referenceId: Number(granted.grant.id),
+			userIds: [granted.response.menteeId],
+			roles: [],
+			title: 'POST_TEST Authorized',
+			body: 'Your mentor has authorized you to take the POST_TEST. You can now start your assessment.',
+		});
+		return granted.response;
 	} catch (error) {
 		if (error?.name === 'SequelizeUniqueConstraintError') {
 			throw new AppError('POST_TEST access has already been granted to this mentee.', 409, 'POST_TEST_ACCESS_ALREADY_GRANTED');

@@ -3,6 +3,48 @@ const { successResponse } = require('../utils/response.util');
 const controllerError = require('../utils/controller-error.util');
 const resourceValidator = require('../validators/resources.validator');
 
+async function streamResourceContent(req, res, next, resourceId, fallbackMessage) {
+	try {
+		const file = await service.openResourceFile(resourceId, req.user, req.headers.range);
+		if (req.aborted || res.destroyed) {
+			file.stream.destroy();
+			return undefined;
+		}
+
+		res.status(file.range ? 206 : 200);
+		res.setHeader('Accept-Ranges', 'bytes');
+		res.setHeader('Content-Type', file.mimeType || 'application/octet-stream');
+		res.setHeader('Content-Length', String(file.sizeBytes ?? 0));
+		res.setHeader('Content-Disposition', 'inline');
+		if (file.range) {
+			res.setHeader(
+				'Content-Range',
+				`bytes ${file.range.start}-${file.range.end}/${file.range.totalSize}`
+			);
+		}
+
+		const closeStream = () => {
+			if (!res.writableFinished) file.stream.destroy();
+		};
+		res.once('close', closeStream);
+		file.stream.once('error', (error) => {
+			res.off('close', closeStream);
+			if (res.headersSent) {
+				res.destroy();
+				return;
+			}
+			next(error);
+		});
+		return file.stream.pipe(res);
+	} catch (error) {
+		if (error && error.statusCode === 416 && Number.isSafeInteger(error.rangeSize)) {
+			res.setHeader('Accept-Ranges', 'bytes');
+			res.setHeader('Content-Range', `bytes */${error.rangeSize}`);
+		}
+		return controllerError(res, error, fallbackMessage);
+	}
+}
+
 async function create(req, res) {
 	try {
 		const data = await service.createResource(req.body, req.user);
@@ -159,16 +201,13 @@ async function getMyResource(req, res) {
 }
 
 async function downloadMyResource(req, res, next) {
-	try {
-		const file = await service.openResourceFile(Number(req.params.resourceId), req.user);
-		res.setHeader('Content-Type', file.mimeType || 'application/octet-stream');
-		res.setHeader('Content-Length', String(file.sizeBytes || 0));
-		res.setHeader('Content-Disposition', 'inline');
-		file.stream.on('error', next);
-		return file.stream.pipe(res);
-	} catch (error) {
-		return controllerError(res, error, 'Unable to download the assigned resource file.');
-	}
+	return streamResourceContent(
+		req,
+		res,
+		next,
+		Number(req.params.resourceId),
+		'Unable to download the assigned resource file.'
+	);
 }
 
 async function completeMyResource(req, res) {
@@ -186,16 +225,13 @@ async function completeMyResource(req, res) {
 }
 
 async function download(req, res, next) {
-	try {
-		const file = await service.openResourceFile(Number(req.params.id), req.user);
-		res.setHeader('Content-Type', file.mimeType || 'application/octet-stream');
-		res.setHeader('Content-Length', String(file.sizeBytes || 0));
-		res.setHeader('Content-Disposition', 'inline');
-		file.stream.on('error', next);
-		return file.stream.pipe(res);
-	} catch (error) {
-		return controllerError(res, error, 'Unable to download the resource file.');
-	}
+	return streamResourceContent(
+		req,
+		res,
+		next,
+		Number(req.params.id),
+		'Unable to download the resource file.'
+	);
 }
 
 module.exports = {

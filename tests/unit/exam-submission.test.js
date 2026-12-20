@@ -7,6 +7,7 @@ const models = require('../../src/models');
 const service = require('../../src/services/exam-submission.service');
 const assessmentsService = require('../../src/services/assessments.service');
 const examEligibilityService = require('../../src/services/exam-eligibility.service');
+const notificationService = require('../../src/services/notifications.service');
 const { parseExamSubmission } = require('../../src/validators/exam-submission.validator');
 
 const actor = { id: 7, role: 'mentee', facility_id: 5 };
@@ -29,8 +30,9 @@ function setup({ existing = null, examValue = exam } = {}) {
 		transaction: models.sequelize.transaction,
 		syncPostTestFromExam: assessmentsService.syncPostTestFromExam,
 		assertExamEligibility: examEligibilityService.assertExamEligibility,
+		publishEventForActiveAssignment: notificationService.publishEventForActiveAssignment,
 	};
-	const state = { answers: null, result: null, examRecord: null, transactionStarted: false, syncCalls: [], eligibilityCalls: [], setLookups: [] };
+	const state = { answers: null, result: null, examRecord: null, transactionStarted: false, transactionCommitted: false, notificationCalls: [], syncCalls: [], eligibilityCalls: [], setLookups: [] };
 	const baseSet = { id: 30, exam: { id: examValue.id, cycle_id: examValue.cycle_id, thematic_area_id: examValue.thematic_area_id }, version: 1, pass_percentage: examValue.pass_percentage, questions: examValue.questions };
 	state.examRecord = baseSet.exam;
 	repository.findPublishedExamForSubmission = async (examId, stage) => {
@@ -42,9 +44,19 @@ function setup({ existing = null, examValue = exam } = {}) {
 	repository.createSubmission = async (data) => ({ id: 55, ...data });
 	repository.createSubmissionAnswers = async (data) => { state.answers = data; return data; };
 	repository.createSubmissionResult = async (data) => { state.result = data; return { id: 700, ...data }; };
-	models.sequelize.transaction = async (callback) => { state.transactionStarted = true; return callback({ id: 'tx' }); };
+	models.sequelize.transaction = async (callback) => {
+		state.transactionStarted = true;
+		const result = await callback({ id: 'tx' });
+		state.transactionCommitted = true;
+		return result;
+	};
 	assessmentsService.syncPostTestFromExam = async (data) => { state.syncCalls.push(data); return { synced: true }; };
 	examEligibilityService.assertExamEligibility = async (data) => { state.eligibilityCalls.push(data); return { cycleId: data.exam.cycle_id }; };
+	notificationService.publishEventForActiveAssignment = async (data) => {
+		assert.equal(state.transactionCommitted, true);
+		state.notificationCalls.push(data);
+		return [];
+	};
 	return { originals, state };
 }
 
@@ -60,6 +72,7 @@ function restore(originals) {
 	models.sequelize.transaction = originals.transaction;
 	assessmentsService.syncPostTestFromExam = originals.syncPostTestFromExam;
 	examEligibilityService.assertExamEligibility = originals.assertExamEligibility;
+	notificationService.publishEventForActiveAssignment = originals.publishEventForActiveAssignment;
 }
 
 test('submits PRE_TEST and calculates score without creating an ExamAttempt', async () => {
@@ -72,6 +85,11 @@ test('submits PRE_TEST and calculates score without creating an ExamAttempt', as
 		assert.equal(state.state.result.total_marks, 3);
 		assert.equal(state.state.result.percentage, 33.33);
 		assert.equal(state.state.result.stage, 'PRE_TEST');
+		assert.equal(state.state.notificationCalls.length, 1);
+		assert.equal(state.state.notificationCalls[0].eventType, 'exam.pre_test_completed');
+		assert.equal(state.state.notificationCalls[0].referenceType, 'exam_submission_result');
+		assert.equal(state.state.notificationCalls[0].referenceId, 700);
+		assert.match(state.state.notificationCalls[0].body, /PRE_TEST result: 1 of 3 marks \(33\.33%\)/);
 		assert.equal(state.state.syncCalls.length, 0);
 		assert.equal(state.state.eligibilityCalls[0].stage, 'PRE_TEST');
 	} finally { restore(state.originals); }
@@ -161,6 +179,8 @@ test('allows POST_TEST for the same exam and stores a separate stage result', as
 		assert.equal(result.earnedMarks, 3);
 		assert.equal(result.percentage, 100);
 		assert.equal(state.state.result.stage, 'POST_TEST');
+		assert.equal(state.state.notificationCalls[0].eventType, 'exam.post_test_completed');
+		assert.equal(state.state.notificationCalls[0].referenceId, 700);
 		assert.equal(state.state.result.question_set_id, 30);
 		assert.deepEqual(state.state.setLookups[0], { examId: 12, stage: 'POST_TEST' });
 		assert.equal(state.state.eligibilityCalls[0].stage, 'POST_TEST');
@@ -213,6 +233,7 @@ test('rejects a duplicate stage and maps concurrent unique conflicts', async () 
 	let state = setup({ existing: { id: 55 } });
 	try {
 		await assert.rejects(() => service.submitExam({ examId: 12, actor, submission: { stage: 'PRE_TEST', answers: [{ questionId: 101, optionId: 1001 }, { questionId: 102, optionId: 1004 }] } }), { code: 'EXAM_ALREADY_SUBMITTED', statusCode: 409 });
+		assert.equal(state.state.notificationCalls.length, 0);
 	} finally { restore(state.originals); }
 
 	state = setup();

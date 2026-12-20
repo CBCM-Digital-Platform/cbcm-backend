@@ -794,6 +794,46 @@ test('learning completion confirmation rejects modules with unfinished required 
   }
 });
 
+test('confirmed module completion notifies the mentee and scoped active mentor after persistence', async () => {
+  const originals = {
+    getModuleById: repository.getModuleById,
+    hasActiveResourceAssignmentForMenteeModule: repository.hasActiveResourceAssignmentForMenteeModule,
+    confirmProgress: resourceProgressService.confirmProgress,
+    publishEventForActiveAssignment: notificationService.publishEventForActiveAssignment,
+  };
+  const progress = { id: 45, status: 'completed', cycle_id: 3 };
+  let event;
+  repository.getModuleById = async (id) => ({
+    id,
+    title: 'Confirmed module',
+    thematic_area_id: 2,
+    status: 'published',
+    is_published: true,
+    is_authorized: true,
+  });
+  repository.hasActiveResourceAssignmentForMenteeModule = async () => true;
+  resourceProgressService.confirmProgress = async () => ({
+    progress,
+    context: { facility_id: 4, cycle_id: 3, thematic_area_id: 2 },
+  });
+  notificationService.publishEventForActiveAssignment = async (value) => { event = value; return []; };
+  try {
+    const result = await service.confirmModuleCompletion({ menteeId: 7, moduleId: 8, cycleId: 3 });
+    assert.equal(result, progress);
+    assert.equal(event.eventType, 'batch.completed');
+    assert.equal(event.eventKey, 'learning-module-progress:45:completed');
+    assert.equal(event.referenceType, 'learning_module');
+    assert.equal(event.referenceId, 8);
+    assert.equal(event.menteeId, 7);
+    assert.equal(event.facilityId, 4);
+  } finally {
+    repository.getModuleById = originals.getModuleById;
+    repository.hasActiveResourceAssignmentForMenteeModule = originals.hasActiveResourceAssignmentForMenteeModule;
+    resourceProgressService.confirmProgress = originals.confirmProgress;
+    notificationService.publishEventForActiveAssignment = originals.publishEventForActiveAssignment;
+  }
+});
+
 test('additive Learning migration creates missing progress and selected-option schema in memory', async () => {
   const { Sequelize, DataTypes } = require('sequelize');
   const migration = require('../../src/database/migrations/20261011100000-learning-content-progress');

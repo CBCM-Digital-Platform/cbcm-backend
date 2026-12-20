@@ -11,6 +11,7 @@ const {
 const storage = require('../../src/providers/storage.provider');
 const repository = require('../../src/repositories/uploads.repository');
 const service = require('../../src/services/uploads.service');
+const { parseByteRangeHeader } = require('../../src/utils/http-range.util');
 
 const readStream = async (stream) => {
 	const chunks = [];
@@ -180,6 +181,72 @@ test('cloudinary provider opens an authenticated asset through a signed URL and 
 	assert.equal(fetched.length, 1);
 	assert.equal(opened.sizeBytes, 4);
 	assert.deepEqual(await readStream(opened.stream), Buffer.from('data'));
+});
+
+test('cloudinary forwards a single range and validates the upstream partial response', async () => {
+	const client = fakeCloudinaryClient();
+	let fetchOptions;
+	const provider = providerWith(client, {
+		fetchImpl: async (_url, options) => {
+			fetchOptions = options;
+			return {
+				ok: true,
+				status: 206,
+				headers: {
+					get: (name) => ({
+						'content-length': '3',
+						'content-range': 'bytes 3-5/6',
+					})[name] || null,
+				},
+				body: new Response('345').body,
+			};
+		},
+	});
+
+	const opened = await provider.open('CBCM/resources/video', {
+		resourceType: 'video',
+		range: parseByteRangeHeader('bytes=-3'),
+	});
+
+	assert.equal(fetchOptions.headers.Range, 'bytes=-3');
+	assert.equal(opened.sizeBytes, 3);
+	assert.equal(opened.totalSizeBytes, 6);
+	assert.deepEqual(opened.range, { start: 3, end: 5, totalSize: 6, sizeBytes: 3 });
+	assert.deepEqual(await readStream(opened.stream), Buffer.from('345'));
+});
+
+test('cloudinary does not serve a full response when the upstream ignores Range', async () => {
+	const provider = providerWith(fakeCloudinaryClient(), {
+		fetchImpl: async () => ({
+			ok: true,
+			status: 200,
+			headers: { get: () => '6' },
+			body: new Response('123456').body,
+		}),
+	});
+	await assert.rejects(
+		provider.open('CBCM/resources/video', {
+			range: parseByteRangeHeader('bytes=0-2'),
+		}),
+		{ statusCode: 502, code: 'RANGE_NOT_SUPPORTED' }
+	);
+});
+
+test('cloudinary maps upstream unsatisfiable ranges with the reported entity size', async () => {
+	const provider = providerWith(fakeCloudinaryClient(), {
+		fetchImpl: async () => ({
+			ok: false,
+			status: 416,
+			headers: { get: () => 'bytes */6' },
+			body: null,
+		}),
+	});
+	await assert.rejects(
+		provider.open('CBCM/resources/video', {
+			range: parseByteRangeHeader('bytes=6-'),
+		}),
+		{ statusCode: 416, code: 'RANGE_NOT_SATISFIABLE', rangeSize: 6 }
+	);
 });
 
 test('cloudinary provider open maps missing assets, remote failures, and invalid keys', async () => {

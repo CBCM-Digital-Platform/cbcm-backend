@@ -5,7 +5,7 @@ const Role = require('../enums/role.enum');
 const examsRepository = require('../repositories/exams.repository');
 const repository = require('../repositories/exam-attempts.repository');
 const eligibilityService = require('./exam-eligibility.service');
-const { validateAnswers } = require('./exam-submission.service');
+const { validateAnswers, publishExamResultNotification } = require('./exam-submission.service');
 
 const MAX_DURATION_MINUTES = 180;
 const ACTIVE_STATUS = 'IN_PROGRESS';
@@ -89,6 +89,16 @@ async function syncPostTestResult(exam, submissionResult) {
 	} catch (error) {
 		console.error(`Assessment auto-sync after Exam ${exam.id} POST_TEST submission failed:`, error.message);
 	}
+}
+
+async function publishFinalizedResult(result) {
+	if (!result?.submissionResult || !result?.attempt?.stage) return;
+	const exam = result.exam || await examsRepository.findExamById(result.submissionResult.exam_id);
+	await publishExamResultNotification({
+		exam,
+		submissionResult: result.submissionResult,
+		menteeId: result.attempt.mentee_id,
+	});
 }
 
 async function finalizeAttemptInTransaction(attempt, { expired, submittedAt }, transaction) {
@@ -180,6 +190,7 @@ async function finalizeAttempt({ attempt, expired }) {
 		const lockedAttempt = await repository.findAttemptById(attempt.id, transaction, true);
 		return finalizeAttemptInTransaction(lockedAttempt, { expired }, transaction);
 	});
+	await publishFinalizedResult(result);
 	if (result.attempt.stage === 'POST_TEST' && !result.alreadyFinalized) {
 		await syncPostTestResult(result.exam, result.submissionResult);
 	}
@@ -297,6 +308,7 @@ async function startAttempt({ examId, stage, actor }) {
 		throw error;
 	}
 	if (expiredResult) {
+		await publishFinalizedResult(expiredResult);
 		if (expiredResult.attempt.stage === 'POST_TEST' && !expiredResult.alreadyFinalized) {
 			await syncPostTestResult(expiredResult.exam, expiredResult.submissionResult);
 		}
@@ -468,6 +480,7 @@ async function saveAnswer({ examId, attemptId, questionId, optionId, expectedRev
 		};
 	});
 	if (expiredResult) {
+		await publishFinalizedResult(expiredResult);
 		if (expiredResult.attempt.stage === 'POST_TEST' && !expiredResult.alreadyFinalized) {
 			await syncPostTestResult(expiredResult.exam, expiredResult.submissionResult);
 		}
@@ -500,11 +513,13 @@ async function submitAttempt({ examId, attemptId, actor }) {
 		finalized = await finalizeAttemptInTransaction(attempt, { expired: false }, transaction);
 	});
 	if (expiredResult) {
+		await publishFinalizedResult(expiredResult);
 		if (expiredResult.attempt.stage === 'POST_TEST' && !expiredResult.alreadyFinalized) {
 			await syncPostTestResult(expiredResult.exam, expiredResult.submissionResult);
 		}
 		throw new AppError('The examination deadline has passed.', 409, 'EXAM_ATTEMPT_EXPIRED');
 	}
+	await publishFinalizedResult(finalized);
 	if (finalized?.attempt.stage === 'POST_TEST' && !finalized.alreadyFinalized) {
 		await syncPostTestResult(finalized.exam, finalized.submissionResult);
 	}
@@ -537,6 +552,7 @@ async function finalizeExpiredBatch(limit = 50) {
 		return finalized;
 	}).then(async (results) => {
 		for (const result of results) {
+			await publishFinalizedResult(result);
 			if (result.attempt.stage === 'POST_TEST') await syncPostTestResult(result.exam, result.submissionResult);
 		}
 		return results.length;

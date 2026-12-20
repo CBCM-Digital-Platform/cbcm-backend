@@ -6,6 +6,7 @@ const repository = require('../../src/repositories/exams.repository');
 const service = require('../../src/services/exam-publication.service');
 const controller = require('../../src/controllers/exams.controller');
 const requireRole = require('../../src/middlewares/auth/require-role.middleware');
+const notificationService = require('../../src/services/notifications.service');
 
 function setup(exam = {
 	id: 12,
@@ -38,13 +39,23 @@ test('publishes an Exam without changing authorization state', async () => {
 
 test('authorizes an Exam without changing publication state', async () => {
 	const state = setup();
+	const originalPublish = notificationService.publishEventSafely;
+	const notificationCalls = [];
+	notificationService.publishEventSafely = async (event) => {
+		notificationCalls.push(event);
+		return [];
+	};
 	try {
 		const result = await service.authorizeExam({ examId: 12, stage: 'PRE_TEST', actor: { id: 4 } });
 		assert.equal(state.getUpdate().is_authorized, true);
 		assert.equal(state.getUpdate().updated_by, 4);
 		assert.equal(result.isPublished, false);
 		assert.equal(result.isAuthorized, true);
-	} finally { Object.assign(repository, state.originals); }
+		assert.equal(notificationCalls.length, 0, 'question-set authorization must not notify a mentee as if access were granted');
+	} finally {
+		notificationService.publishEventSafely = originalPublish;
+		Object.assign(repository, state.originals);
+	}
 });
 
 test('publication controllers pass stage from the query string', async () => {

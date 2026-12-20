@@ -11,6 +11,8 @@ const repository = require('../../src/repositories/assessments.repository');
 const assignmentsRepository = require('../../src/repositories/assignments.repository');
 const progressService = require('../../src/services/progress.service');
 const passingRulesService = require('../../src/services/assessment-passing-rules.service');
+const learningRepository = require('../../src/repositories/learning.repository');
+const notificationService = require('../../src/services/notifications.service');
 const AssessmentStatus = require('../../src/enums/assessment-status.enum');
 
 function stubActivePassingRule(rule = { id: 1, cycle_id: null, thematic_area_id: null, pre_test_threshold: 70, post_test_threshold: 80, practical_threshold: 3, is_active: true }) {
@@ -20,6 +22,125 @@ function stubActivePassingRule(rule = { id: 1, cycle_id: null, thematic_area_id:
 }
 const models = require('../../src/models');
 const { Assignment } = models;
+
+test('submitted practical results notify both scoped participants with the persisted result ID after commit', async () => {
+  const assessment = {
+    id: 30,
+    mentee_id: 7,
+    mentor_id: 6,
+    facility_id: 5,
+    cycle_id: 3,
+    thematic_area_id: 2,
+    status: 'draft',
+  };
+  const checklist = {
+    id: 40,
+    version: 1,
+    status: 'published',
+    thematic_area_id: 2,
+    module_id: 8,
+    procedure: 'Procedure A',
+    items: [{ id: 9, is_required: true, item_text: 'Required skill' }],
+  };
+  const resultRecord = {
+    id: 88,
+    async update(values) { Object.assign(this, values); },
+  };
+  const originals = {
+    findById: repository.findById,
+    findWithIncludes: repository.findWithIncludes,
+    resultFindOne: models.AssessmentPracticalResult.findOne,
+    resultCreate: models.AssessmentPracticalResult.create,
+    checklistFindByPk: models.PracticalChecklist.findByPk,
+    checklistFindAll: models.PracticalChecklist.findAll,
+    checklistItemFindAll: models.PracticalChecklistItem.findAll,
+    checklistItemDestroy: models.AssessmentChecklistItem.destroy,
+    checklistItemCreate: models.AssessmentChecklistItem.create,
+    practicalItemDestroy: models.AssessmentPracticalItemResult.destroy,
+    practicalItemBulkCreate: models.AssessmentPracticalItemResult.bulkCreate,
+    assessmentUpdate: models.Assessment.update,
+    transaction: models.sequelize.transaction,
+    hasActiveModuleAssignment: learningRepository.hasActiveModuleAssignment,
+    hasModuleMentorAccess: learningRepository.hasModuleMentorAccess,
+    getActivePassingRule: passingRulesService.getActivePassingRule,
+    ruleThresholds: passingRulesService.ruleThresholds,
+    publishEventForActiveAssignment: notificationService.publishEventForActiveAssignment,
+  };
+  let committed = false;
+  const notificationCalls = [];
+  repository.findById = async () => assessment;
+  repository.findWithIncludes = async () => ({ ...assessment, checklistItems: [] });
+  models.AssessmentPracticalResult.findOne = async () => null;
+  models.AssessmentPracticalResult.create = async () => resultRecord;
+  models.PracticalChecklist.findByPk = async () => checklist;
+  models.PracticalChecklist.findAll = async () => [];
+  models.PracticalChecklistItem.findAll = async () => [];
+  models.AssessmentChecklistItem.destroy = async () => 0;
+  models.AssessmentChecklistItem.create = async (data) => data;
+  models.AssessmentPracticalItemResult.destroy = async () => 0;
+  models.AssessmentPracticalItemResult.bulkCreate = async (rows) => rows;
+  models.Assessment.update = async () => [1];
+  models.sequelize.transaction = async (callback) => {
+    const result = await callback({ id: 'tx' });
+    committed = true;
+    return result;
+  };
+  learningRepository.hasActiveModuleAssignment = async () => true;
+  learningRepository.hasModuleMentorAccess = async () => true;
+  passingRulesService.getActivePassingRule = async () => ({ practical_threshold: 3 });
+  passingRulesService.ruleThresholds = () => ({ practical: 3 });
+  notificationService.publishEventForActiveAssignment = async (event) => {
+    assert.equal(committed, true);
+    notificationCalls.push(event);
+    return [];
+  };
+
+  try {
+    const result = await service.submitPracticalEvaluation(30, {
+      checklist_id: 40,
+      module_id: 8,
+      submit: false,
+      responses: [{ checklist_item_id: 9, rating: 'EXCELLENT' }],
+    }, { id: 6, role: 'mentor' });
+    assert.equal(result.practical_evaluation.submitted, false);
+    assert.equal(notificationCalls.length, 0);
+
+    const submitted = await service.submitPracticalEvaluation(30, {
+      checklist_id: 40,
+      module_id: 8,
+      submit: true,
+      responses: [{ checklist_item_id: 9, rating: 'EXCELLENT' }],
+    }, { id: 6, role: 'mentor' });
+    assert.equal(submitted.practical_evaluation.result_id, 88);
+    assert.equal(notificationCalls.length, 1);
+    assert.equal(notificationCalls[0].eventType, 'assessment.practical_result_submitted');
+    assert.equal(notificationCalls[0].eventKey, 'practical-result:88:submitted');
+    assert.equal(notificationCalls[0].referenceType, 'assessment_practical_result');
+    assert.equal(notificationCalls[0].referenceId, 88);
+    assert.equal(notificationCalls[0].menteeId, 7);
+    assert.equal(notificationCalls[0].facilityId, 5);
+    assert.match(notificationCalls[0].body, /Procedure A.*100%/);
+  } finally {
+    repository.findById = originals.findById;
+    repository.findWithIncludes = originals.findWithIncludes;
+    models.AssessmentPracticalResult.findOne = originals.resultFindOne;
+    models.AssessmentPracticalResult.create = originals.resultCreate;
+    models.PracticalChecklist.findByPk = originals.checklistFindByPk;
+    models.PracticalChecklist.findAll = originals.checklistFindAll;
+    models.PracticalChecklistItem.findAll = originals.checklistItemFindAll;
+    models.AssessmentChecklistItem.destroy = originals.checklistItemDestroy;
+    models.AssessmentChecklistItem.create = originals.checklistItemCreate;
+    models.AssessmentPracticalItemResult.destroy = originals.practicalItemDestroy;
+    models.AssessmentPracticalItemResult.bulkCreate = originals.practicalItemBulkCreate;
+    models.Assessment.update = originals.assessmentUpdate;
+    models.sequelize.transaction = originals.transaction;
+    learningRepository.hasActiveModuleAssignment = originals.hasActiveModuleAssignment;
+    learningRepository.hasModuleMentorAccess = originals.hasModuleMentorAccess;
+    passingRulesService.getActivePassingRule = originals.getActivePassingRule;
+    passingRulesService.ruleThresholds = originals.ruleThresholds;
+    notificationService.publishEventForActiveAssignment = originals.publishEventForActiveAssignment;
+  }
+});
 
 test('assessment status enum defines valid transitions', () => {
 	assert.strictEqual(AssessmentStatus.DRAFT, 'draft');

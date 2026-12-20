@@ -1,8 +1,9 @@
 const repository = require('../repositories/notifications.repository');
 const AppError = require('../errors/app-error');
 const { Op } = require('sequelize');
-const { User } = require('../models');
+const { User, Assignment } = require('../models');
 const Role = require('../enums/role.enum');
+const NotificationType = require('../enums/notification-type.enum');
 const pushNotificationsService = require('./push-notifications.service');
 
 const EVENT_DEFINITIONS = Object.freeze({
@@ -20,6 +21,12 @@ const EVENT_DEFINITIONS = Object.freeze({
 	'assessment.reviewed': ['assessment_reviewed', 'Assessment reviewed', 'An assessment has been reviewed and requires follow-up.', ['admin', 'facility_admin']],
 	'certificate.issued': ['certificate_issued', 'Certificate issued', 'A certificate has been issued.', ['admin', 'facility_admin']],
 	'resource.assigned': ['resource_assigned', 'Learning resource assigned', 'A learning resource has been assigned to a mentee.', ['admin', 'facility_admin']],
+	'resource.completed': [NotificationType.RESOURCE_COMPLETED, 'Resource completed', 'A learning resource has been completed.', []],
+	'batch.completed': [NotificationType.BATCH_COMPLETED, 'Batch completed', 'A learning batch has been completed.', []],
+	'exam.pre_test_completed': [NotificationType.PRE_TEST_COMPLETED, 'PRE_TEST completed', 'Your PRE_TEST result is available.', []],
+	'exam.post_test_authorized': [NotificationType.POST_TEST_AUTHORIZED, 'POST_TEST Authorized', 'Your mentor has authorized you to take the POST_TEST. You can now start your assessment.', []],
+	'exam.post_test_completed': [NotificationType.POST_TEST_COMPLETED, 'POST_TEST completed', 'Your POST_TEST result is available.', []],
+	'assessment.practical_result_submitted': [NotificationType.PRACTICAL_RESULT_SUBMITTED, 'Practical assessment result submitted', 'A practical assessment result has been submitted.', []],
 	'learning.module_access_granted': ['learning_module_access_granted', 'Learning module access granted', 'You have been granted access to a learning module.', ['admin', 'facility_admin']],
 	'cycle.status_changed': ['cycle_status_changed', 'Mentorship cycle status changed', 'A mentorship cycle status has changed.', ['admin', 'facility_admin']],
 });
@@ -49,10 +56,73 @@ async function resolveEventRecipients({ roles = [], facilityIds = [], userIds = 
 	return uniqueIds(ids);
 }
 
-async function publishEvent({ eventType, eventKey, referenceType = null, referenceId = null, userIds = [], facilityIds = [], roles, transaction = null }) {
+async function resolveAssignedMentorIds({ menteeId, facilityId, cycleId, thematicAreaId }) {
+	const normalizedMenteeId = Number(menteeId);
+	let normalizedFacilityId = Number(facilityId);
+	if (!Number.isInteger(normalizedFacilityId) || normalizedFacilityId <= 0) {
+		const mentee = await User.findByPk(normalizedMenteeId, { attributes: ['id', 'role', 'facility_id'] });
+		if (!mentee || String(mentee.role).toLowerCase() !== Role.MENTEE) return [];
+		normalizedFacilityId = Number(mentee.facility_id);
+	}
+	const normalizedCycleId = Number(cycleId);
+	const normalizedThematicAreaId = Number(thematicAreaId);
+	if (![normalizedMenteeId, normalizedFacilityId, normalizedCycleId, normalizedThematicAreaId]
+		.every((id) => Number.isSafeInteger(id) && id > 0)) return [];
+
+	const assignments = await Assignment.findAll({
+		attributes: ['mentor_id'],
+		where: {
+			mentee_id: normalizedMenteeId,
+			facility_id: normalizedFacilityId,
+			cycle_id: normalizedCycleId,
+			thematic_area_id: normalizedThematicAreaId,
+			status: { [Op.in]: ['assigned', 'active'] },
+			unassigned_at: null,
+		},
+	});
+	return uniqueIds(assignments.map((assignment) => assignment.mentor_id));
+}
+
+async function publishEventForActiveAssignment({
+	menteeId,
+	facilityId,
+	cycleId,
+	thematicAreaId,
+	...event
+}) {
+	let mentorIds = [];
+	try {
+		mentorIds = await resolveAssignedMentorIds({
+			menteeId,
+			facilityId,
+			cycleId,
+			thematicAreaId,
+		});
+	} catch (error) {
+		console.error(`Notification recipients for ${event.eventType} could not be fully resolved:`, error.message);
+	}
+	return publishEventSafely({
+		...event,
+		userIds: [menteeId, ...mentorIds],
+		roles: [],
+	});
+}
+
+async function publishEvent({
+	eventType,
+	eventKey,
+	referenceType = null,
+	referenceId = null,
+	userIds = [],
+	facilityIds = [],
+	roles,
+	title: titleOverride,
+	body: bodyOverride,
+	transaction = null,
+}) {
 	if (!EVENT_DEFINITIONS[eventType]) throw new AppError(`Unsupported notification event: ${eventType}`, 400, 'VALIDATION_ERROR');
 	if (!eventKey || typeof eventKey !== 'string') throw new AppError('Notification event key is required.', 400, 'VALIDATION_ERROR');
-	const [, title, body, defaultRoles] = EVENT_DEFINITIONS[eventType];
+	const [, defaultTitle, defaultBody, defaultRoles] = EVENT_DEFINITIONS[eventType];
 	const recipientIds = await resolveEventRecipients({
 		roles: roles || defaultRoles,
 		facilityIds,
@@ -62,8 +132,8 @@ async function publishEvent({ eventType, eventKey, referenceType = null, referen
 	return createNotifications({
 		userIds: recipientIds,
 		type: EVENT_DEFINITIONS[eventType][0],
-		title,
-		body,
+		title: titleOverride || defaultTitle,
+		body: bodyOverride === undefined ? defaultBody : bodyOverride,
 		referenceType,
 		referenceId,
 		eventKey,
@@ -103,7 +173,6 @@ const createNotifications = async ({
 	if (body !== null && typeof body !== 'string') {
 		throw new AppError('Notification body must be a string or null.', 400, 'VALIDATION_ERROR');
 	}
-
 	const normalizedUserIds = [...new Set(userIds.map(Number))];
 	if (normalizedUserIds.some((userId) => !Number.isInteger(userId) || userId <= 0)) {
 		throw new AppError('Every notification recipient must have a valid user ID.', 400, 'VALIDATION_ERROR');
@@ -165,6 +234,8 @@ module.exports = {
 	createNotifications,
 	publishEvent,
 	publishEventSafely,
+	publishEventForActiveAssignment,
+	resolveAssignedMentorIds,
 	listNotifications,
 	markRead,
 	markAllRead,

@@ -11,6 +11,7 @@ const learningResourceProgress = require('./learning-resource-progress.service')
 const notificationService = require('./notifications.service');
 const { toResource } = require('../dtos/response/resource.response.dto');
 const LearningMaterialCategory = require('../enums/learning-material-category.enum');
+const { parseByteRangeHeader } = require('../utils/http-range.util');
 const MENTOR_RESTRICTED_CATEGORIES = ['EXAMINATION', 'ANSWER_KEY'];
 const THEMATIC_AREA_CATEGORIES = [
 	LearningMaterialCategory.PARTICIPANT_MANUAL,
@@ -594,6 +595,7 @@ async function assignResourceToMentee(resourceId, menteeId, actor) {
 		referenceId: result.assignmentId,
 		userIds: [result.menteeId, actor.id],
 		facilityIds: [actor.facility_id],
+		body: `The learning resource "${resource.title}" has been assigned to a mentee.`,
 	});
 	return result;
 }
@@ -860,7 +862,7 @@ async function completeMyResourceAssignment(resourceId, cycleId, actor) {
 		|| !await isMenteeAssignmentAuthorized(assignment, resource)) {
 		throw new AppError('Active resource assignment not found.', 404, 'NOT_FOUND');
 	}
-	return sequelize.transaction(async (transaction) => {
+	const completedAssignment = await sequelize.transaction(async (transaction) => {
 		const current = await models.ResourceAssignment.findByPk(assignment.id, {
 			transaction,
 			lock: transaction.LOCK.UPDATE,
@@ -869,6 +871,7 @@ async function completeMyResourceAssignment(resourceId, cycleId, actor) {
 			|| current.revoked_at) {
 			throw new AppError('Active resource assignment not found.', 404, 'NOT_FOUND');
 		}
+		let newlyCompleted = false;
 		if (!current.completed_at) {
 			const [updated] = await models.ResourceAssignment.update({
 				completed_at: new Date(),
@@ -877,6 +880,7 @@ async function completeMyResourceAssignment(resourceId, cycleId, actor) {
 				transaction,
 			});
 			if (!updated) throw new AppError('The resource assignment is no longer active.', 409, 'CONFLICT');
+			newlyCompleted = true;
 			await current.reload({ transaction });
 		}
 		const hasScopeSnapshot = [
@@ -911,8 +915,28 @@ async function completeMyResourceAssignment(resourceId, cycleId, actor) {
 		return {
 			...toResourceAssignment(current),
 			completed: Boolean(current.completed_at) || current.assignment_status === 'completed',
+			newlyCompleted,
 		};
 	});
+	if (completedAssignment.newlyCompleted) {
+		const mentorScope = {
+		menteeId: actor.id,
+		facilityId: completedAssignment.facilityId,
+		cycleId: completedAssignment.cycleId,
+		thematicAreaId: completedAssignment.thematicAreaId,
+		};
+		await notificationService.publishEventForActiveAssignment({
+			eventType: 'resource.completed',
+			eventKey: `resource-assignment:${completedAssignment.id}:completed`,
+			referenceType: 'resource_assignment',
+			referenceId: completedAssignment.id,
+			...mentorScope,
+			title: 'Resource completed',
+			body: `You completed the learning resource "${resource.title}".`,
+		});
+	}
+	delete completedAssignment.newlyCompleted;
+	return completedAssignment;
 }
 
 async function updateResource(id, body, actor) {
@@ -1062,7 +1086,7 @@ async function deleteResource(id, actor) {
 	return { id, deleted: true };
 }
 
-async function openResourceFile(id, actor) {
+async function openResourceFile(id, actor, rangeHeader) {
 	const resource = await getResource(id, actor);
 	if (!resource?.file_id) {
 		throw new AppError('This resource has no uploaded file.', 404, 'FILE_NOT_FOUND');
@@ -1071,14 +1095,18 @@ async function openResourceFile(id, actor) {
 	if (!file) {
 		throw new AppError('Referenced file does not exist.', 404, 'FILE_NOT_FOUND');
 	}
+	const range = parseByteRangeHeader(rangeHeader);
 	const provider = storage.getStorageProviderForRecord(file);
 	const opened = await provider.open(file.storage_key, {
 		resourceType: file.cloudinary_resource_type ?? file.cloudinaryResourceType ?? null,
 		format: file.cloudinary_format ?? file.cloudinaryFormat ?? null,
+		range,
 	});
 	return {
 		mimeType: file.mime_type,
-		sizeBytes: opened.sizeBytes || Number(file.size_bytes || 0),
+		sizeBytes: opened.sizeBytes ?? Number(file.size_bytes || 0),
+		totalSizeBytes: opened.totalSizeBytes ?? Number(file.size_bytes || 0),
+		range: opened.range ?? null,
 		stream: opened.stream,
 	};
 }
