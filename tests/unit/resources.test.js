@@ -26,6 +26,7 @@ const thematicAreaMaterialIndexMigration = require('../../src/database/migration
 const learningRepository = require('../../src/repositories/learning.repository');
 const { generateAccessToken } = require('../../src/utils/token.util');
 const { inspectUploadedFile } = require('../../src/config/multer');
+const { resolveByteRange } = require('../../src/utils/http-range.util');
 
 describe('Resources CRUD API (Step 5)', () => {
 	let app;
@@ -128,6 +129,7 @@ describe('Resources CRUD API (Step 5)', () => {
 		storageMock = {
 			storeCalls: [],
 			removeCalls: [],
+			openCalls: [],
 			getStorageProvider: () => ({
 				name: 'mock',
 				store: async (opts) => {
@@ -139,7 +141,19 @@ describe('Resources CRUD API (Step 5)', () => {
 							: '.pdf';
 					return { storageKey: `mock-key${extension}`, sizeBytes: opts.body.length, mimeType: opts.mimeType };
 				},
-				open: async () => ({ storageKey: 'mock-key.pdf', sizeBytes: Buffer.byteLength('resource content'), stream: Readable.from('resource content') }),
+				open: async (storageKey, options = {}) => {
+					const body = Buffer.from('resource content');
+					const range = resolveByteRange(options.range, body.length);
+					const content = range ? body.subarray(range.start, range.end + 1) : body;
+					storageMock.openCalls.push({ storageKey, range });
+					return {
+						storageKey,
+						sizeBytes: content.length,
+						totalSizeBytes: body.length,
+						range,
+						stream: Readable.from(content),
+					};
+				},
 				remove: async (key) => {
 					storageMock.removeCalls.push(key);
 					return { storageKey: key, deleted: true };
@@ -812,6 +826,119 @@ describe('Resources CRUD API (Step 5)', () => {
 			const admin = { id: 1, role: Role.ADMIN };
 			if (authorizedResource) await service.deleteResource(authorizedResource.id, admin).catch(() => {});
 			if (draftModuleResource) await service.deleteResource(draftModuleResource.id, admin).catch(() => {});
+		});
+
+		it('serves full and partial content through both authorized resource routes', async () => {
+			const assignment = await models.ResourceAssignment.create({
+				resource_id: authorizedResource.id,
+				mentor_id: 4,
+				mentee_id: 5,
+				facility_id: 1,
+				module_id: 1,
+				cycle_id: 1,
+				thematic_area_id: 1,
+				assignment_status: 'active',
+				assigned_by: 4,
+				assigned_at: new Date(),
+			});
+			const adminToken = generateAccessToken(adminUser);
+			const menteeToken = generateAccessToken(menteeUser);
+			const otherMenteeToken = generateAccessToken(otherMenteeUser);
+			const generalPath = `/api/v1/resources/${authorizedResource.id}/content`;
+			const menteePath = `/api/v1/learning/my/resources/${authorizedResource.id}/content`;
+			try {
+				const full = await request(app)
+					.get(generalPath)
+					.set('Authorization', `Bearer ${adminToken}`);
+				assert.equal(full.status, 200);
+				assert.equal(full.headers['accept-ranges'], 'bytes');
+				assert.equal(full.headers['content-length'], '16');
+				assert.equal(full.headers['content-disposition'], 'inline');
+				assert.equal(full.body.toString(), 'resource content');
+
+				const bounded = await request(app)
+					.get(generalPath)
+					.set('Authorization', `Bearer ${adminToken}`)
+					.set('Range', 'bytes=0-7');
+				assert.equal(bounded.status, 206);
+				assert.equal(bounded.headers['content-range'], 'bytes 0-7/16');
+				assert.equal(bounded.headers['content-length'], '8');
+				assert.equal(bounded.headers['accept-ranges'], 'bytes');
+				assert.equal(bounded.body.toString(), 'resource');
+
+				const openEnded = await request(app)
+					.get(menteePath)
+					.set('Authorization', `Bearer ${menteeToken}`)
+					.set('Range', 'bytes=9-');
+				assert.equal(openEnded.status, 206);
+				assert.equal(openEnded.headers['content-range'], 'bytes 9-15/16');
+				assert.equal(openEnded.headers['content-length'], '7');
+				assert.equal(openEnded.body.toString(), 'content');
+
+				const suffix = await request(app)
+					.get(menteePath)
+					.set('Authorization', `Bearer ${menteeToken}`)
+					.set('Range', 'bytes=-7');
+				assert.equal(suffix.status, 206);
+				assert.equal(suffix.headers['content-range'], 'bytes 9-15/16');
+				assert.equal(suffix.body.toString(), 'content');
+
+				const throughLastByte = await request(app)
+					.get(generalPath)
+					.set('Authorization', `Bearer ${adminToken}`)
+					.set('Range', 'bytes=0-15');
+				assert.equal(throughLastByte.status, 206);
+				assert.equal(throughLastByte.headers['content-range'], 'bytes 0-15/16');
+				assert.equal(throughLastByte.headers['content-length'], '16');
+				assert.equal(throughLastByte.body.toString(), 'resource content');
+
+				const unsatisfiable = await request(app)
+					.get(generalPath)
+					.set('Authorization', `Bearer ${adminToken}`)
+					.set('Range', 'bytes=16-');
+				assert.equal(unsatisfiable.status, 416);
+				assert.equal(unsatisfiable.headers['content-range'], 'bytes */16');
+				assert.equal(unsatisfiable.headers['accept-ranges'], 'bytes');
+
+				const malformed = await request(app)
+					.get(generalPath)
+					.set('Authorization', `Bearer ${adminToken}`)
+					.set('Range', 'bytes=invalid');
+				assert.equal(malformed.status, 400);
+				assert.equal(malformed.body.error.code, 'RANGE_INVALID');
+
+				const multiple = await request(app)
+					.get(generalPath)
+					.set('Authorization', `Bearer ${adminToken}`)
+					.set('Range', 'bytes=0-1,4-5');
+				assert.equal(multiple.status, 400);
+				assert.equal(multiple.body.error.code, 'MULTIPLE_RANGES_UNSUPPORTED');
+
+				const openCallsBeforeDeniedRequests = storageMock.openCalls.length;
+				const unauthorized = await request(app)
+					.get(generalPath)
+					.set('Authorization', `Bearer ${otherMenteeToken}`)
+					.set('Range', 'bytes=0-7');
+				assert.equal(unauthorized.status, 403);
+				assert.equal(storageMock.openCalls.length, openCallsBeforeDeniedRequests);
+
+				const wrongRouteRole = await request(app)
+					.get(menteePath)
+					.set('Authorization', `Bearer ${adminToken}`)
+					.set('Range', 'bytes=0-7');
+				assert.equal(wrongRouteRole.status, 403);
+				assert.equal(storageMock.openCalls.length, openCallsBeforeDeniedRequests);
+
+				await assignment.update({ assignment_status: 'revoked', revoked_at: new Date(), revoked_by: 4 });
+				const revoked = await request(app)
+					.get(menteePath)
+					.set('Authorization', `Bearer ${menteeToken}`)
+					.set('Range', 'bytes=0-7');
+				assert.equal(revoked.status, 403);
+				assert.equal(storageMock.openCalls.length, openCallsBeforeDeniedRequests);
+			} finally {
+				await assignment.destroy();
+			}
 		});
 
 		it('should reject mentor and mentee from creating, updating, or deleting resources', async () => {
@@ -1524,6 +1651,15 @@ describe('Resources CRUD API (Step 5)', () => {
 			assert.equal(savedAssignment.module_id, 1);
 			assert.equal(savedAssignment.cycle_id, 1);
 			assert.equal(savedAssignment.thematic_area_id, 1);
+			const assignedNotifications = await models.Notification.findAll({
+				where: {
+					type: 'resource_assigned',
+					reference_type: 'resource_assignment',
+					reference_id: savedAssignment.id,
+				},
+			});
+			assert.ok(assignedNotifications.some((entry) => entry.user_id === 4));
+			assert.ok(assignedNotifications.some((entry) => entry.user_id === 5));
 
 			await models.Assignment.create({
 				mentor_id: 4,
@@ -1612,6 +1748,14 @@ describe('Resources CRUD API (Step 5)', () => {
 			assert.equal(completed.status, 200);
 			assert.equal(completed.body.data.status, 'active');
 			assert.ok(completed.body.data.completedAt);
+			const resourceCompletionNotifications = await models.Notification.findAll({
+				where: {
+					type: 'resource_completed',
+					reference_type: 'resource_assignment',
+					reference_id: created.body.data.assignmentId,
+				},
+			});
+			assert.deepEqual(resourceCompletionNotifications.map((entry) => entry.user_id).sort(), [4, 5]);
 			const refreshedProgress = await models.LearningModuleProgress.findOne({
 				where: { mentee_id: 5, module_id: 1, cycle_id: 1 },
 			});
@@ -1642,12 +1786,23 @@ describe('Resources CRUD API (Step 5)', () => {
 			assert.equal(confirmation.status, 200);
 			assert.equal(confirmation.body.data.cycleId, 1);
 			assert.equal(confirmation.body.data.status, 'completed');
+			const batchCompletionNotifications = await models.Notification.findAll({
+				where: {
+					type: 'batch_completed',
+					reference_type: 'learning_module',
+					reference_id: 1,
+				},
+			});
+			assert.deepEqual(batchCompletionNotifications.map((entry) => entry.user_id).sort(), [4, 5]);
 
 			const repeatedCompletion = await request(app)
 				.post(`/api/v1/learning/my/resources/${authorizedResource.id}/complete?cycle_id=1`)
 				.set('Authorization', [String.fromCharCode(66, 101, 97, 114, 101, 114), menteeToken].join(' '));
 			assert.equal(repeatedCompletion.status, 200);
 			assert.equal(repeatedCompletion.body.data.completedAt, completed.body.data.completedAt);
+			assert.equal((await models.Notification.count({
+				where: { type: 'resource_completed', reference_id: created.body.data.assignmentId },
+			})), 2);
 			assert.equal((await models.ResourceAssignment.findByPk(created.body.data.assignmentId)).assignment_status, 'active');
 			await assert.rejects(
 				service.deleteResource(authorizedResource.id, { id: 1, role: Role.ADMIN }),
@@ -1947,6 +2102,11 @@ describe('Resources CRUD API (Step 5)', () => {
 				for (const assignment of contextAssignments) await assignment.destroy();
 				for (const mapping of cycleMappings) await mapping.destroy();
 				if (inactiveCycle) await inactiveCycle.destroy();
+				await models.Notification.destroy({
+					where: {
+						user_id: [4, mentee.id],
+					},
+				});
 				if (mentee) await mentee.destroy();
 			}
 		});

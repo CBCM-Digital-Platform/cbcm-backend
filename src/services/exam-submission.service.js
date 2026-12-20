@@ -2,6 +2,7 @@ const { sequelize } = require('../models');
 const AppError = require('../errors/app-error');
 const repository = require('../repositories/exams.repository');
 const examEligibilityService = require('./exam-eligibility.service');
+const notificationService = require('./notifications.service');
 
 function isMentee(actor) {
 	return String(actor?.role || '').toLowerCase() === 'mentee';
@@ -13,6 +14,29 @@ function round(value) {
 
 function alreadySubmitted(error) {
 	return error?.name === 'SequelizeUniqueConstraintError';
+}
+
+async function publishExamResultNotification({ exam, submissionResult, menteeId, facilityId }) {
+	const stage = String(submissionResult?.stage || '').toUpperCase();
+	if (!submissionResult?.id || !['PRE_TEST', 'POST_TEST'].includes(stage)) return [];
+	const resultId = Number(submissionResult.id);
+	const examId = Number(submissionResult.exam_id || exam?.id);
+	const eventType = stage === 'PRE_TEST' ? 'exam.pre_test_completed' : 'exam.post_test_completed';
+	const earnedMarks = Number(submissionResult.earned_marks);
+	const totalMarks = Number(submissionResult.total_marks);
+	const percentage = Number(submissionResult.percentage);
+	return notificationService.publishEventForActiveAssignment({
+		eventType,
+		eventKey: `exam-submission-result:${resultId}:completed`,
+		referenceType: 'exam_submission_result',
+		referenceId: resultId,
+		menteeId: Number(menteeId || submissionResult.mentee_id),
+		facilityId,
+		cycleId: Number(exam?.cycle_id),
+		thematicAreaId: Number(exam?.thematic_area_id),
+		title: `${stage} completed`,
+		body: `Your ${stage} result: ${earnedMarks} of ${totalMarks} marks (${percentage}%).`,
+	});
 }
 
 function validateAnswers(exam, answers, { requireAll = true } = {}) {
@@ -95,6 +119,12 @@ async function submitExam({ examId, actor, submission }) {
 			};
 		});
 		const { response, submissionResult } = result;
+		await publishExamResultNotification({
+			exam,
+			submissionResult,
+			menteeId: actor.id,
+			facilityId: actor.facility_id,
+		});
 		if (submission.stage === 'POST_TEST') {
 			try {
 				const assessmentsService = require('./assessments.service');
@@ -129,4 +159,4 @@ async function getMyResults({ examId, actor }) {
 	};
 }
 
-module.exports = { submitExam, getMyResults, validateAnswers };
+module.exports = { submitExam, getMyResults, validateAnswers, publishExamResultNotification };

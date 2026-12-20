@@ -425,18 +425,24 @@ function isUniqueConstraintError(error) {
 // be retried as an update instead of aborting the whole transaction.
 // Undefined fields are stripped so updates preserve existing values
 // (e.g. a draft re-save keeps a previously submitted status/score).
-async function upsertPracticalResult(where, data) {
+async function upsertPracticalResult(where, data, transaction = null) {
 	const cleanData = Object.fromEntries(
 		Object.entries(data).filter(([, value]) => value !== undefined)
 	);
 	for (let attempt = 0; attempt < 3; attempt += 1) {
-		const existing = await AssessmentPracticalResult.findOne({ where });
+		const existing = await AssessmentPracticalResult.findOne({
+			where,
+			...(transaction ? { transaction } : {}),
+		});
 		if (existing) {
-			await existing.update(cleanData);
+			await existing.update(cleanData, transaction ? { transaction } : {});
 			return existing;
 		}
 		try {
-			return await AssessmentPracticalResult.create({ ...where, ...cleanData });
+			return await AssessmentPracticalResult.create(
+				{ ...where, ...cleanData },
+				transaction ? { transaction } : {},
+			);
 		} catch (error) {
 			if (!isUniqueConstraintError(error) || attempt === 2) throw error;
 		}
@@ -1620,19 +1626,17 @@ async function submitPracticalEvaluation(assessmentId, payload, actor) {
 		throw new AppError('This practical evaluation has already been submitted. Resubmit the evaluation to update it.', 409, 'EVALUATION_ALREADY_SUBMITTED');
 	}
 
-	// Ensure the per-scope result row exists so item-level ratings can
-	// reference it. Uniqueness is (assessment_id, module_id, procedure) and
-	// the upsert's conflict retry keeps concurrent same-scope submissions
-	// safe. Final status/points are written inside the transaction below.
-	const practicalResultRecord = await upsertPracticalResult(resultWhere, {
-		practical_checklist_id: checklist.id,
-		practical_checklist_version: checklist.version,
-		evaluated_by: actor.id,
-		evaluated_at: new Date(),
-		updated_at: new Date(),
-	});
-
+	let practicalResultRecord = null;
 	await sequelize.transaction(async (transaction) => {
+		// Ensure the per-scope result row exists inside the same transaction
+		// so a rolled-back submission cannot leave a persisted result.
+		practicalResultRecord = await upsertPracticalResult(resultWhere, {
+			practical_checklist_id: checklist.id,
+			practical_checklist_version: checklist.version,
+			evaluated_by: actor.id,
+			evaluated_at: new Date(),
+			updated_at: new Date(),
+		}, transaction);
 		// Template-based responses for this evaluation scope are replaced
 		// wholesale so re-saving a draft or switching checklist versions never
 		// duplicates rows. Rows for other modules and legacy free-form rows
@@ -1714,6 +1718,26 @@ async function submitPracticalEvaluation(assessmentId, payload, actor) {
 			updated_by: actor.id,
 		}, { where: { id: assessmentId }, transaction });
 	});
+
+	if (submit) {
+		const resultContext = practicalPercentage !== null
+			? `${practicalPercentage}%`
+			: practical_score !== undefined && practical_score !== null
+				? `score ${Number(practical_score)} out of 5`
+				: 'result submitted';
+		await notificationService.publishEventForActiveAssignment({
+			eventType: 'assessment.practical_result_submitted',
+			eventKey: `practical-result:${practicalResultRecord.id}:submitted`,
+			referenceType: 'assessment_practical_result',
+			referenceId: Number(practicalResultRecord.id),
+			menteeId: Number(assessment.mentee_id),
+			facilityId: Number(assessment.facility_id),
+			cycleId: Number(assessment.cycle_id),
+			thematicAreaId: Number(assessment.thematic_area_id),
+			title: 'Practical assessment result submitted',
+			body: `Your practical assessment for ${checklist.procedure} was submitted: ${resultContext}.`,
+		});
+	}
 
 	const updated = await repository.findWithIncludes(assessmentId);
 	const detail = toAssessmentDetailResponse(updated);
