@@ -217,6 +217,67 @@ router.patch('/:id', requireRole(FACILITY_MANAGEMENT_ROLES), cycleIdValidation, 
  */
 router.patch('/:id/status', requireRole(FACILITY_MANAGEMENT_ROLES), updateCycleStatusValidation, validateRequest, controller.updateStatus);
 
+/**
+ * @openapi
+ * /api/v1/mentorship-cycles/{id}:
+ *   delete:
+ *     summary: Delete a mentorship cycle
+ *     description: Permanently deletes a mentorship cycle and its facility/thematic-area links. Only cycles without assignments, assessments, or exams can be deleted; cycles with operational records must be cancelled via PATCH /api/v1/mentorship-cycles/{id}/status instead. Administrators only (System Admin and Facility Admin).
+ *     tags: [Mentorship Cycles]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: integer, minimum: 1 }
+ *     responses:
+ *       200:
+ *         description: Cycle deleted
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success: { type: boolean }
+ *                 data:
+ *                   type: object
+ *                   properties:
+ *                     id: { type: integer }
+ *                     deleted: { type: boolean }
+ *       400:
+ *         description: Invalid cycle ID
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/ErrorResponse'
+ *       401:
+ *         description: Authentication required
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/ErrorResponse'
+ *       403:
+ *         description: Administrator role required (System Admin or Facility Admin)
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/ErrorResponse'
+ *       404:
+ *         description: Cycle not found
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/ErrorResponse'
+ *       409:
+ *         description: Cycle has assignments, assessments, exams, or other dependent records and must be cancelled instead
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/ErrorResponse'
+ */
+router.delete('/:id', requireRole(FACILITY_MANAGEMENT_ROLES), cycleIdValidation, validateRequest, controller.remove);
+
 
 router.get('/:cycleId/facilities', cycleConfigIdValidation, validateRequest, controller.listFacilities);
 router.post('/:cycleId/facilities', requireRole(FACILITY_MANAGEMENT_ROLES), requireFacilityScope, rejectUnexpectedFields(['facility_id']), facilityConfigValidation, validateRequest, controller.assignFacility);

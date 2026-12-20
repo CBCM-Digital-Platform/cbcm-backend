@@ -63,4 +63,29 @@ async function updateFacility(id, payload, actorId) {
 	return toFacilityResponse(updated);
 }
 
-module.exports = { listFacilities, getFacility, createFacility, updateFacility, toFacilityResponse };
+async function deleteFacility(id) {
+	const facility = await repository.findById(id);
+	if (!facility) throw new AppError('Facility was not found.', 404, 'FACILITY_NOT_FOUND');
+
+	// Facilities referenced by users, cycle links, or assignments cannot be deleted
+	const [userCount, cycleCount, assignmentCount] = await Promise.all([
+		repository.countUsers(id),
+		repository.countCycleAssignments(id),
+		repository.countMentorAssignments(id),
+	]);
+	if (userCount + cycleCount + assignmentCount > 0) {
+		throw new AppError('Cannot delete facility: it has users, cycle assignments, or mentor-mentee assignments. Remove those references first.', 409, 'FACILITY_IN_USE');
+	}
+
+	try {
+		await sequelize.transaction((transaction) => repository.destroy(id, transaction));
+	} catch (error) {
+		if (error.name === 'SequelizeForeignKeyConstraintError') {
+			throw new AppError('Cannot delete facility: it is referenced by other records. Remove those references first.', 409, 'FACILITY_IN_USE');
+		}
+		throw error;
+	}
+	return { id: Number(id), deleted: true };
+}
+
+module.exports = { listFacilities, getFacility, createFacility, updateFacility, deleteFacility, toFacilityResponse };

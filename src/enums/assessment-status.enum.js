@@ -1,7 +1,7 @@
 // src/enums/assessment-status.enum.js
 function isValidTransition(currentStatus, newStatus) {
 	const transitions = {
-		draft: ['draft', 'in_review'],
+		draft: ['draft', 'in_review', 'finalized'],
 		in_review: ['in_review', 'finalized', 'draft'],
 		finalized: ['finalized', 'reviewed'],
 		reviewed: ['reviewed'],

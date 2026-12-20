@@ -152,7 +152,7 @@ test('update checklist rejects a module outside the thematic area', async () => 
 	}
 });
 
-function stubPracticalEvaluation({ checklist, moduleGrant = { id: 1 }, mentorAccess = true, createdResults = [] }) {
+function stubPracticalEvaluation({ checklist, moduleGrant = { id: 1 }, mentorAccess = true, createdResults = [], assessmentUpdates = [] }) {
 	const assessment = { id: 1, mentee_id: 20, mentor_id: 10, status: 'draft', facility_id: 1, cycle_id: 1, thematic_area_id: 1 };
 	return [
 		stub(assessmentsRepository, {
@@ -168,7 +168,12 @@ function stubPracticalEvaluation({ checklist, moduleGrant = { id: 1 }, mentorAcc
 			destroy: async () => 0,
 			create: async () => ({}),
 		}),
-		stub(models.Assessment, { update: async () => [1] }),
+		stub(models.Assessment, {
+			update: async (data) => {
+				assessmentUpdates.push(data);
+				return [1];
+			},
+		}),
 		stub(models.AssessmentPracticalResult, {
 			findOne: async () => null,
 			create: async (data) => {
@@ -197,7 +202,8 @@ test('practical evaluation accepts a checklist matching the module', async () =>
 		id: 5, status: 'published', thematic_area_id: 1, module_id: 7, version: 2,
 		items: [{ id: 11, item_text: 'Perform hand hygiene', is_required: true }],
 	};
-	const restore = stubPracticalEvaluation({ checklist });
+	const assessmentUpdates = [];
+	const restore = stubPracticalEvaluation({ checklist, assessmentUpdates });
 	try {
 		const result = await assessmentsService.submitPracticalEvaluation(
 			1,
@@ -209,6 +215,36 @@ test('practical evaluation accepts a checklist matching the module', async () =>
 			mentor
 		);
 		assert.strictEqual(result.practical_evaluation.module_id, 7);
+		assert.strictEqual(assessmentUpdates.at(-1).status, undefined);
+	} finally {
+		restore.forEach((fn) => fn());
+	}
+});
+
+test('submitted practical evaluation moves a draft assessment to in_review', async () => {
+	const checklist = {
+		id: 5, status: 'published', thematic_area_id: 1, module_id: 7, version: 2,
+		items: [{ id: 11, item_text: 'Perform hand hygiene', is_required: true }],
+	};
+	const assessmentUpdates = [];
+	const restore = [
+		...stubPracticalEvaluation({ checklist, assessmentUpdates }),
+		stub(passingRulesService, {
+			getActivePassingRule: async () => ({ pre_test_threshold: 50, post_test_threshold: 70, practical_threshold: 3 }),
+		}),
+	];
+	try {
+		await assessmentsService.submitPracticalEvaluation(
+			1,
+			{
+				checklist_id: 5,
+				module_id: 7,
+				submit: true,
+				responses: [{ checklist_item_id: 11, rating: 'VERY_GOOD' }],
+			},
+			mentor
+		);
+		assert.strictEqual(assessmentUpdates.at(-1).status, 'in_review');
 	} finally {
 		restore.forEach((fn) => fn());
 	}

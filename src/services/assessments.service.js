@@ -723,26 +723,36 @@ async function finalizeAssessment(id, actor) {
 	const preTestPassed = aggregateScore !== null ? aggregateScore >= thresholds.pre_test : null;
 
 	// The Exam result is synchronized into post_test_score; theory_score is
-	// retained as a historical compatibility mirror.
+	// retained as a historical compatibility mirror. Post-test is a mandatory
+	// certificate component, so finalization cannot lock an assessment without
+	// a recorded post-test result.
 	const postTestScore = assessment.post_test_score ?? assessment.theory_score ?? null;
-	const postTestPassed = postTestScore !== null && postTestScore !== undefined
-		? postTestScore >= thresholds.post_test
-		: null;
+	if (postTestScore === null || postTestScore === undefined) {
+		throw new AppError('Post-test score is required before finalization.', 400, 'POST_TEST_INCOMPLETE');
+	}
+	const postTestPassed = postTestScore >= thresholds.post_test;
 
 	// Practical pass status: when the mentee has module assignments in scope,
 	// the equal-weighted thematic-area practical percentage must meet the
 	// configured threshold. Otherwise fall back to the single
-	// assessment-level practical result.
+	// assessment-level practical result. Module-scoped practicals stay
+	// pending until every required module has all published procedures
+	// submitted; pending modules block finalization.
 	const practicalEvaluation = await getPracticalEvaluationSummary(assessment, thresholds.practical);
+	if (practicalEvaluation.mode === 'modules' && practicalEvaluation.overall === 'pending') {
+		throw new AppError('Practical assessments are incomplete for one or more required modules.', 400, 'PRACTICAL_INCOMPLETE');
+	}
 	let practicalPassed = null;
 	if (practicalEvaluation.mode === 'modules') {
-		practicalPassed = practicalEvaluation.overall === 'passed' ? true
-			: practicalEvaluation.overall === 'pending' ? null : false;
+		practicalPassed = practicalEvaluation.overall === 'passed' ? true : false;
 	} else if (assessment.practical_score !== null && assessment.practical_score !== undefined) {
 		practicalPassed = assessment.practical_score >= thresholds.practical;
 	} else {
 		// Fallback to checklist-based calculation if no practical_score
 		practicalPassed = calculatePracticalPass(checklistItems);
+	}
+	if (practicalPassed === null) {
+		throw new AppError('Practical assessment is incomplete.', 400, 'PRACTICAL_INCOMPLETE');
 	}
 
 	await sequelize.transaction(async (transaction) => {
@@ -794,7 +804,26 @@ async function finalizeAssessment(id, actor) {
 		metadata: { aggregate_score: aggregateScore },
 	});
 
-	return toAssessmentResponse(updated);
+	const response = toAssessmentResponse(updated);
+	try {
+		const certificatesService = require('./certificates.service');
+		response.certificate_issuance = await certificatesService.issueCertificateForAssessment(updated, actor);
+	} catch (error) {
+		// Certificate issuance is a separate workflow: a technical failure must
+		// not roll back or fail the finalized assessment. The finalized pass
+		// state remains available for admin retry through POST /certificates.
+		console.error(`Certificate issuance after assessment ${id} finalization failed:`, error.message);
+		response.certificate_issuance = {
+			status: 'failed',
+			issued: false,
+			eligible: null,
+			certificate_id: null,
+			reason: error.message,
+			code: error.code || 'CERTIFICATE_ISSUANCE_FAILED',
+		};
+	}
+
+	return response;
 }
 
 async function reviewAssessment(id, payload, actor) {
@@ -1684,6 +1713,7 @@ async function submitPracticalEvaluation(assessmentId, payload, actor) {
 			practical_checklist_id: checklist.id,
 			practical_checklist_version: checklist.version,
 			...(submit && practical_score === undefined ? { practical_assessed_at: new Date(), practical_assessed_by: actor.id } : {}),
+			...(submit && assessment.status === AssessmentStatus.DRAFT ? { status: AssessmentStatus.IN_REVIEW } : {}),
 			...practicalUpdate,
 			updated_by: actor.id,
 		}, { where: { id: assessmentId }, transaction });

@@ -4360,6 +4360,67 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+    delete:
+      summary: Delete a facility
+      description: System Admin only. Permanently deletes a facility. Facilities referenced by users, mentorship cycle links, or mentor-mentee assignments cannot be deleted (409) and must have those references removed first.
+      tags:
+        - Facilities
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+      responses:
+        '200':
+          description: Facility deleted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    type: object
+                    properties:
+                      id:
+                        type: integer
+                      deleted:
+                        type: boolean
+        '400':
+          description: Invalid facility ID
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: System Admin role required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Facility not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: Facility is referenced by users, cycle links, or assignments
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   /api/v1/mentorship-cycles:
     get:
       summary: List mentorship cycles
@@ -4534,6 +4595,67 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         '404':
           description: Cycle not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    delete:
+      summary: Delete a mentorship cycle
+      description: Administrators only (System Admin and Facility Admin). Permanently deletes a cycle and its facility/thematic-area links. Only cycles without assignments, assessments, or exams can be deleted; cycles with operational records must be cancelled via PATCH /api/v1/mentorship-cycles/{id}/status instead (409).
+      tags:
+        - Mentorship Cycles
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+      responses:
+        '200':
+          description: Cycle deleted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    type: object
+                    properties:
+                      id:
+                        type: integer
+                      deleted:
+                        type: boolean
+        '400':
+          description: Invalid cycle ID
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Administrator role required (System Admin or Facility Admin)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Cycle not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: Cycle has assignments, assessments, exams, or other dependent records and must be cancelled instead
           content:
             application/json:
               schema:
@@ -6850,7 +6972,7 @@ paths:
   /api/v1/certificates/eligibility/{mentee_id}/{cycle_id}/{thematic_area_id}:
     get:
       summary: Check certificate eligibility
-      description: Evaluates whether a mentee is eligible for a certificate in a specific cycle and thematic area. Requires a finalized or reviewed assessment whose post-test and practical results each meet the applicable active passing rule configured by the Super Admin (the pre-test is informational and never blocks eligibility), plus satisfied prerequisites and no existing active certificate. Returns 422 NO_ACTIVE_PASSING_RULE when no applicable rule is configured.
+      description: Evaluates whether a mentee is eligible for a certificate in a specific cycle and thematic area. Requires a finalized or reviewed assessment whose post-test and practical results each meet the applicable active passing rule configured by the Super Admin (the pre-test is informational and never blocks eligibility), plus satisfied prerequisites and no existing active certificate. Assessment finalization already attempts issuance automatically; use this endpoint to verify eligibility before a manual retry through POST /api/v1/certificates. Returns 422 NO_ACTIVE_PASSING_RULE when no applicable rule is configured.
       tags:
         - Certificates
       parameters:
@@ -7091,7 +7213,7 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
     post:
       summary: Issue certificate
-      description: Issues a certificate for an eligible mentee after verifying post-test and practical assessment passes against the applicable active passing rule (pre-test is informational). Generates and stores the certificate PDF document.
+      description: Issues a certificate for an eligible mentee after verifying post-test and practical assessment passes against the applicable active passing rule (pre-test is informational). Certificates are also attempted automatically when an assessment is finalized; this endpoint remains the authorized manual issuance and recovery path — use it to retry after a technical issuance failure or to reissue (version increment) when an active certificate already exists. Generates and stores the certificate PDF document.
       tags:
         - Certificates
       security:

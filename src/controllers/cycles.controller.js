@@ -48,6 +48,14 @@ async function updateStatus(req, res) {
 	}
 }
 
+async function remove(req, res) {
+	try {
+		return successResponse(res, 200, await service.deleteCycle(Number(req.params.id), req.user.id));
+	} catch (error) {
+		return controllerError(res, error, 'Unable to delete the mentorship cycle.');
+	}
+}
+
 async function listFacilities(req, res) {
 	try {
 		return successResponse(res, 200, await service.listCycleFacilities(Number(req.params.cycleId)));
@@ -104,6 +112,7 @@ module.exports = {
 	create,
 	update,
 	updateStatus,
+	remove,
 	listFacilities,
 	assignFacility,
 	removeFacility,

@@ -1,12 +1,12 @@
 const { sequelize } = require('../models');
 const { Op } = require('sequelize');
 
-async function create(payload) {
+async function create(payload, options = {}) {
 	const { Certificate } = require('../models');
-	return Certificate.create(payload);
+	return Certificate.create(payload, options);
 }
 
-async function findById(id) {
+async function findById(id, options = {}) {
 	const { Certificate } = require('../models');
 	return Certificate.findByPk(id, {
 		include: [
@@ -16,6 +16,7 @@ async function findById(id) {
 			{ model: require('../models').CertificateTemplate, as: 'template', attributes: ['id', 'name'] },
 			{ model: require('../models').User, as: 'issuedBy', attributes: ['id', 'full_name'] },
 		],
+		...options,
 	});
 }
 
@@ -41,15 +42,15 @@ async function findMany(where = {}, options = {}) {
 	return { count, rows };
 }
 
-async function update(id, payload) {
+async function update(id, payload, options = {}) {
 	const { Certificate } = require('../models');
-	const [count] = await Certificate.update(payload, { where: { id } });
+	const [count] = await Certificate.update(payload, { where: { id }, ...options });
 	return count > 0;
 }
 
-async function destroy(id) {
+async function destroy(id, options = {}) {
 	const { Certificate } = require('../models');
-	const count = await Certificate.destroy({ where: { id } });
+	const count = await Certificate.destroy({ where: { id }, ...options });
 	return count > 0;
 }
 

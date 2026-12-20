@@ -56,6 +56,14 @@ async function unassign(req, res) {
 	}
 }
 
+async function remove(req, res) {
+	try {
+		return successResponse(res, 200, await service.deleteAssignment(Number(req.params.id), req.user));
+	} catch (error) {
+		return controllerError(res, error, 'Unable to delete the assignment.');
+	}
+}
+
 async function getMenteeAssignments(req, res) {
 	try {
 		return successResponse(res, 200, await service.getMenteeAssignments(Number(req.params.menteeId), req.user));
@@ -79,6 +87,7 @@ module.exports = {
 	update,
 	updateStatus,
 	unassign,
+	remove,
 	getMenteeAssignments,
 	getMentorAssignments,
 };
