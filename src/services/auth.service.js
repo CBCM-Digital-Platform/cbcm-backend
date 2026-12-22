@@ -505,6 +505,17 @@ async function createUserByAdmin(payload) {
     throw new AppError('Facility was not found.', 404, 'FACILITY_NOT_FOUND');
   }
 
+  if (cleanedRole === 'facility_admin') {
+    const adminFacilityId = payload.facility_id != null ? Number(payload.facility_id) : null;
+    if (!adminFacilityId) {
+      throw new AppError('A facility administrator must be assigned to a facility.', 400, 'VALIDATION_ERROR');
+    }
+    const existingAdmin = await authRepository.findActiveFacilityAdmin({ facilityId: adminFacilityId });
+    if (existingAdmin) {
+      throw new AppError(`This facility already has an active facility administrator (${existingAdmin.full_name}). Only one facility administrator is allowed per facility.`, 409, 'FACILITY_ADMIN_EXISTS');
+    }
+  }
+
   let thematicAreaId = null;
   if (payload.thematic_area_id !== undefined && payload.thematic_area_id !== null) {
     thematicAreaId = Number(payload.thematic_area_id);
@@ -660,6 +671,23 @@ async function updateUserByAdmin(userId, payload, actor) {
     updates.thematic_area_id = null;
   }
 
+  const nextFacilityId = hasField(payload, 'facility_id')
+    ? (payload.facility_id === null || payload.facility_id === '' ? null : Number(payload.facility_id))
+    : (user.facility_id ?? null);
+  const touchesFacilityAdminScope =
+    updates.role === 'facility_admin' ||
+    (String(user.role || '').toLowerCase() === 'facility_admin' && hasField(payload, 'facility_id'));
+
+  if (touchesFacilityAdminScope && effectiveRole === 'facility_admin') {
+    if (nextFacilityId == null) {
+      throw new AppError('A facility administrator must be assigned to a facility.', 400, 'VALIDATION_ERROR');
+    }
+    const existingAdmin = await authRepository.findActiveFacilityAdmin({ facilityId: nextFacilityId, excludeUserId: user.id });
+    if (existingAdmin) {
+      throw new AppError(`This facility already has an active facility administrator (${existingAdmin.full_name}). Only one facility administrator is allowed per facility.`, 409, 'FACILITY_ADMIN_EXISTS');
+    }
+  }
+
   let passwordReset = false;
   if (hasField(payload, 'password') && payload.password !== null && payload.password !== undefined) {
     const password = payload.password;
@@ -708,6 +736,14 @@ async function updateUserStatus(userId, status, updatedBy) {
   if (Number(updatedBy) === Number(userId) && status !== 'active') {
     throw new AppError('Administrators cannot disable their own account.', 409, 'SELF_DEACTIVATION_FORBIDDEN');
   }
+
+  if (status === 'active' && String(user.role || '').toLowerCase() === 'facility_admin' && user.facility_id != null) {
+    const existingAdmin = await authRepository.findActiveFacilityAdmin({ facilityId: user.facility_id, excludeUserId: user.id });
+    if (existingAdmin) {
+      throw new AppError(`This facility already has an active facility administrator (${existingAdmin.full_name}). Only one facility administrator is allowed per facility.`, 409, 'FACILITY_ADMIN_EXISTS');
+    }
+  }
+
   await user.update({
     status,
     updated_by: updatedBy || null,

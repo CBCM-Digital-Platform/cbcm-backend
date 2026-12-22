@@ -182,7 +182,11 @@ router.post(
  *       email, phone, highest_qualification, training_status, avatar_url,
  *       thematic_area_id (mentors and mentees only), facility_id, role, and an optional
  *       password reset (sets must_change_password and revokes refresh tokens).
- *       Account status is managed separately via PATCH /{id}/status.
+ *       A facility may have at most one active facility administrator; role
+ *       changes to facility_admin or facility_id changes on a facility_admin
+ *       are rejected with 409 when another active facility administrator
+ *       already exists. Account status is managed separately via
+ *       PATCH /{id}/status.
  *     tags: [Users]
  *     security:
  *       - bearerAuth: []

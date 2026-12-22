@@ -97,6 +97,7 @@ test('admin registration persists phone, qualification, and training status for 
 	t.after(restore);
 	let createdValues;
 	authRepository.findUserByEmail = async () => null;
+	authRepository.findActiveFacilityAdmin = async () => null;
 	authRepository.findUserById = async (id) => (id === 1
 		? { id: 1, role: 'admin', facility_id: null }
 		: fakeUser({ id: 42, role: 'facility_admin', facility_id: 2, ...createdValues }));
@@ -138,6 +139,36 @@ test('admin registration persists thematic_area_id for a mentee', async (t) => {
 	const result = await authService.createUserByAdmin({ ...validPayload, role: 'mentee', thematic_area_id: 5 });
 	assert.equal(createdValues.thematic_area_id, 5);
 	assert.equal(result.thematic_area_id, 5);
+});
+
+test('admin registration rejects a second facility admin for the same facility', async (t) => {
+	t.after(restore);
+	authRepository.findUserByEmail = async () => null;
+	authRepository.findUserById = async () => ({ id: 1, role: 'admin', facility_id: null });
+	authRepository.findActiveFacilityAdmin = async () => ({ id: 9, full_name: 'Existing Admin' });
+	models.Facility.findByPk = async () => ({ id: 2 });
+	models.User.create = async () => {
+		throw new Error('user creation should not be reached');
+	};
+
+	await assert.rejects(
+		authService.createUserByAdmin({ ...validPayload, role: 'facility_admin' }),
+		(error) => error.statusCode === 409 && error.code === 'FACILITY_ADMIN_EXISTS'
+	);
+});
+
+test('admin registration requires facility_id for a facility admin', async (t) => {
+	t.after(restore);
+	authRepository.findUserByEmail = async () => null;
+	authRepository.findUserById = async () => ({ id: 1, role: 'admin', facility_id: null });
+	models.User.create = async () => {
+		throw new Error('user creation should not be reached');
+	};
+
+	await assert.rejects(
+		authService.createUserByAdmin({ ...validPayload, role: 'facility_admin', facility_id: null }),
+		(error) => error.statusCode === 400 && error.code === 'VALIDATION_ERROR'
+	);
 });
 
 test('admin registration rejects thematic_area_id for admin roles', async (t) => {
@@ -316,6 +347,104 @@ test('facility admin cannot assign an admin-level role', async (t) => {
 	await assert.rejects(
 		authService.updateUserByAdmin(8, { role: 'admin' }, { id: 2, role: 'facility_admin', facility_id: 2 }),
 		(error) => error.statusCode === 403 && error.code === 'FORBIDDEN'
+	);
+});
+
+test('admin update rejects promoting a user to facility_admin when the facility already has one', async (t) => {
+	t.after(restore);
+	const mentee = fakeUser({ id: 8, role: 'mentee', facility_id: 2 });
+	authRepository.findUserById = async () => mentee;
+	authRepository.findActiveFacilityAdmin = async () => ({ id: 9, full_name: 'Existing Admin' });
+
+	await assert.rejects(
+		authService.updateUserByAdmin(8, { role: 'facility_admin' }, { id: 1, role: 'admin', facility_id: null }),
+		(error) => error.statusCode === 409 && error.code === 'FACILITY_ADMIN_EXISTS'
+	);
+});
+
+test('admin update allows promoting a user to facility_admin when the facility has none', async (t) => {
+	t.after(restore);
+	const mentee = fakeUser({ id: 8, role: 'mentee', facility_id: 2 });
+	let lookupCount = 0;
+	authRepository.findUserById = async () => {
+		lookupCount += 1;
+		return lookupCount === 1 ? mentee : fakeUser({ id: 8, role: 'facility_admin', facility_id: 2 });
+	};
+	authRepository.findActiveFacilityAdmin = async () => null;
+
+	const result = await authService.updateUserByAdmin(8, { role: 'facility_admin' }, { id: 1, role: 'admin', facility_id: null });
+	assert.equal(result.role, 'facility_admin');
+});
+
+test('admin update rejects moving a facility_admin into a facility that already has one', async (t) => {
+	t.after(restore);
+	const adminUser = fakeUser({ id: 3, role: 'facility_admin', facility_id: 2 });
+	authRepository.findUserById = async () => adminUser;
+	authRepository.findActiveFacilityAdmin = async () => ({ id: 9, full_name: 'Existing Admin' });
+	models.Facility.findByPk = async () => ({ id: 3 });
+
+	await assert.rejects(
+		authService.updateUserByAdmin(3, { facility_id: 3 }, { id: 1, role: 'admin', facility_id: null }),
+		(error) => error.statusCode === 409 && error.code === 'FACILITY_ADMIN_EXISTS'
+	);
+});
+
+test('admin update of a facility_admin profile field skips the uniqueness check', async (t) => {
+	t.after(restore);
+	const adminUser = fakeUser({ id: 3, role: 'facility_admin', facility_id: 2, full_name: 'Old Name' });
+	let lookupCount = 0;
+	authRepository.findUserById = async () => {
+		lookupCount += 1;
+		return lookupCount === 1 ? adminUser : fakeUser({ id: 3, role: 'facility_admin', facility_id: 2, full_name: 'New Name' });
+	};
+	authRepository.findActiveFacilityAdmin = async () => {
+		throw new Error('uniqueness check should not run for unrelated field updates');
+	};
+
+	const result = await authService.updateUserByAdmin(3, { full_name: 'New Name' }, { id: 1, role: 'admin', facility_id: null });
+	assert.equal(result.full_name, 'New Name');
+});
+
+test('reactivating a facility_admin is rejected when the facility already has an active one', async (t) => {
+	t.after(restore);
+	const suspendedAdmin = fakeUser({ id: 3, role: 'facility_admin', facility_id: 2, status: 'suspended' });
+	authRepository.findUserById = async (id) => (id === 3
+		? suspendedAdmin
+		: { id: 1, role: 'admin', facility_id: null });
+	authRepository.findActiveFacilityAdmin = async () => ({ id: 9, full_name: 'Existing Admin' });
+
+	await assert.rejects(
+		authService.updateUserStatus(3, 'active', 1),
+		(error) => error.statusCode === 409 && error.code === 'FACILITY_ADMIN_EXISTS'
+	);
+});
+
+test('reactivating a facility_admin succeeds when the facility has no active admin', async (t) => {
+	t.after(restore);
+	const suspendedAdmin = fakeUser({ id: 3, role: 'facility_admin', facility_id: 2, status: 'suspended' });
+	let lookupCount = 0;
+	authRepository.findUserById = async (id) => {
+		if (id === 1) return { id: 1, role: 'admin', facility_id: null };
+		lookupCount += 1;
+		return lookupCount === 1 ? suspendedAdmin : fakeUser({ id: 3, role: 'facility_admin', facility_id: 2, status: 'active' });
+	};
+	authRepository.findActiveFacilityAdmin = async () => null;
+
+	const result = await authService.updateUserStatus(3, 'active', 1);
+	assert.equal(result.status, 'active');
+});
+
+test('admin update rejects clearing facility_id on a facility_admin', async (t) => {
+	t.after(restore);
+	const adminUser = fakeUser({ id: 3, role: 'facility_admin', facility_id: 2 });
+	authRepository.findUserById = async () => adminUser;
+	authRepository.findActiveFacilityAdmin = async () => {
+		throw new Error('uniqueness check should not run without a facility');
+	};
+
+	await assert.rejects(
+		authService.updateUserByAdmin(3, { facility_id: null }, { id: 1, role: 'admin', facility_id: null }),
+		(error) => error.statusCode === 400 && error.code === 'VALIDATION_ERROR'
 	);
 });
 
