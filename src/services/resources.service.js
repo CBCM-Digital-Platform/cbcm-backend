@@ -9,6 +9,7 @@ const { ALLOWED_RESOURCE_MIME_TYPES } = require('../config/multer');
 const repository = require('../repositories/resources.repository');
 const learningResourceProgress = require('./learning-resource-progress.service');
 const notificationService = require('./notifications.service');
+const aiMaterialIngestion = require('./ai-material-ingestion.service');
 const { toResource } = require('../dtos/response/resource.response.dto');
 const LearningMaterialCategory = require('../enums/learning-material-category.enum');
 const MENTOR_RESTRICTED_CATEGORIES = ['EXAMINATION', 'ANSWER_KEY'];
@@ -296,6 +297,7 @@ async function createResource(body, actor) {
 		}
 		throw error;
 	}
+	aiMaterialIngestion.scheduleResourceSync(created.id);
 	return toResource(created);
 }
 
@@ -1028,6 +1030,7 @@ async function updateResource(id, body, actor) {
 		throw error;
 	}
 
+	aiMaterialIngestion.scheduleResourceSync(id);
 	return toResource(updated);
 }
 
@@ -1058,6 +1061,7 @@ async function deleteResource(id, actor) {
 	await sequelize.transaction(async (transaction) => {
 		await repository.destroy(id, transaction);
 	});
+	await aiMaterialIngestion.retractResourceKnowledge(id, { destroy: true });
 
 	return { id, deleted: true };
 }

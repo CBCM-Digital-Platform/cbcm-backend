@@ -1,5 +1,5 @@
 const { Op } = require('sequelize');
-const { Exam, ExamQuestionSet, ExamQuestion, ExamOption, ExamAnswerKey, ExamAttempt, ExamResult, ExamAttemptSession, ThematicArea, MentorshipCycle, CycleThematicArea, CycleFacility, Assignment, ExamSubmission, ExamSubmissionAnswer, ExamSubmissionResult, ExamPostTestAccessGrant } = require('../models');
+const { Exam, ExamQuestionSet, ExamQuestion, ExamOption, ExamAnswerKey, ExamAttempt, ExamResult, ExamAttemptSession, ThematicArea, MentorshipCycle, CycleThematicArea, CycleFacility, Assignment, ExamSubmission, ExamSubmissionAnswer, ExamSubmissionResult, ExamPostTestAccessGrant, ExamQuestionIndex } = require('../models');
 
 function findThematicArea(id, options = {}) {
 	return ThematicArea.findByPk(id, options);
@@ -114,6 +114,9 @@ async function deleteExamTree(examId, transaction) {
 	const questionSetIds = questionSets.map((set) => set.id);
 	const questions = await ExamQuestion.findAll({ where: { question_set_id: { [Op.in]: questionSetIds } }, attributes: ['id'], transaction });
 	const questionIds = questions.map((question) => question.id);
+	// exam_question_index rows reference exam_questions/question_sets/exams
+	// with restrictive FKs — remove them first so deletion cannot violate them.
+	await ExamQuestionIndex.destroy({ where: { exam_id: examId }, transaction });
 	if (questionSetIds.length) await ExamAnswerKey.destroy({ where: { question_set_id: { [Op.in]: questionSetIds } }, transaction });
 	if (questionIds.length) await ExamOption.destroy({ where: { question_id: { [Op.in]: questionIds } }, transaction });
 	if (questionSetIds.length) await ExamQuestion.destroy({ where: { question_set_id: { [Op.in]: questionSetIds } }, transaction });

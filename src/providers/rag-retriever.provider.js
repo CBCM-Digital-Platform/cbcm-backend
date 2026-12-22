@@ -16,19 +16,25 @@ function createRagRetriever({ llm, repository } = {}) {
 
 	async function retrieve({ query, limit, filters = {} } = {}) {
 		const text = String(query || '').trim();
-		if (!text) return [];
-		const { embeddings } = await provider.embedContent({
-			contents: [text],
-			taskType: 'RETRIEVAL_QUERY',
-		});
+		if (!text && !filters.embedding) return [];
+		let queryEmbedding = filters.embedding || null;
+		if (!queryEmbedding) {
+			const { embeddings } = await provider.embedContent({
+				contents: [text],
+				taskType: 'RETRIEVAL_QUERY',
+			});
+			queryEmbedding = embeddings[0];
+		}
 		const accessScope = filters.accessScope || 'all';
 		const chunks = await repo.searchSimilarChunks({
-			queryEmbedding: embeddings[0],
+			queryEmbedding,
 			limit: limit || geminiConfig.maxRetrievedChunks,
 			language: filters.language || null,
 			thematicAreaId: filters.thematicAreaId || null,
 			accessScope,
 			documentId: filters.documentId || null,
+			allowedThematicAreaIds: filters.allowedThematicAreaIds,
+			excludeExamContent: filters.excludeExamContent !== false,
 		});
 		return chunks;
 	}

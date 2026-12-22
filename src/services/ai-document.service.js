@@ -4,6 +4,8 @@ const AppError = require('../errors/app-error');
 const { hasAnyRole, SYSTEM_ADMIN_ROLES } = require('../constants/roles.constants');
 const uploadsService = require('./uploads.service');
 const ingestionService = require('./ai-ingestion.service');
+const materialIngestionService = require('./ai-material-ingestion.service');
+const examQuestionIndexService = require('./exam-question-index.service');
 const repository = require('../repositories/ai-knowledge.repository');
 
 const requireAdmin = (actor) => {
@@ -46,6 +48,11 @@ function toDocumentResponse(document, extra = {}) {
 		expiryDate: plain.expiry_date ?? null,
 		thematicAreaId: plain.thematic_area_id ?? null,
 		accessScope: plain.access_scope ?? 'all',
+		sourceType: plain.source_type ?? 'manual',
+		sourceKind: plain.source_kind ?? null,
+		sourceId: plain.source_id ?? null,
+		moduleId: plain.module_id ?? null,
+		isExamContent: Boolean(plain.is_exam_content),
 		status: plain.status,
 		processingStatus: plain.processing_status,
 		processingError: plain.processing_error ?? null,
@@ -121,10 +128,14 @@ async function uploadDocument({ actor, upload, metadata = {} }) {
 
 async function listDocuments(query = {}) {
 	requireAdmin(query.actor);
+	const sourceType = String(query.source_type ?? query.sourceType ?? '').trim();
+	const sourceKind = String(query.source_kind ?? query.sourceKind ?? '').trim();
 	const result = await repository.listDocuments({
 		status: query.status,
 		category: query.category,
 		language: query.language,
+		source_type: repository.DOCUMENT_SOURCE_TYPES.includes(sourceType) ? sourceType : undefined,
+		source_kind: sourceKind || undefined,
 		page: Number(query.page) || 1,
 		limit: Math.min(Number(query.limit) || 20, 100),
 	});
@@ -225,6 +236,38 @@ async function listChunks(id, actor, { page = 1, limit = 50 } = {}) {
 	};
 }
 
+// Administrative visibility into ingestion across both manual knowledge
+// documents and automatically synced learning materials.
+async function getIndexingSummary(actor) {
+	requireAdmin(actor);
+	const rows = await repository.summarizeIndexing();
+	const bySource = {};
+	for (const row of rows) {
+		const key = row.source_type || 'manual';
+		bySource[key] = bySource[key] || {};
+		const statusKey = `${row.status}/${row.processing_status}`;
+		bySource[key][statusKey] = (bySource[key][statusKey] || 0) + Number(row.count || 0);
+	}
+	return { sources: bySource, total: rows.reduce((sum, row) => sum + Number(row.count || 0), 0) };
+}
+
+// Backfills AI ingestion for existing published learning materials.
+// Resumable: already-indexed resources short-circuit on file/hash identity.
+async function backfillLearningMaterials(actor, { limit, offset } = {}) {
+	requireAdmin(actor);
+	return materialIngestionService.backfill({
+		limit: limit ?? 50,
+		offset: offset ?? 0,
+		ingest: true,
+	});
+}
+
+// Rebuilds the exam-question recognition index from current question sets.
+async function rebuildExamQuestionIndex(actor) {
+	requireAdmin(actor);
+	return examQuestionIndexService.rebuildAll();
+}
+
 module.exports = {
 	DOCUMENT_CATEGORIES,
 	toDocumentResponse,
@@ -235,4 +278,7 @@ module.exports = {
 	transitionStatus,
 	ingestDocument,
 	listChunks,
+	getIndexingSummary,
+	backfillLearningMaterials,
+	rebuildExamQuestionIndex,
 };

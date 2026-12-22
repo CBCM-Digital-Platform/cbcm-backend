@@ -3,16 +3,18 @@ const AppError = require('../errors/app-error');
 const Role = require('../enums/role.enum');
 const env = require('../config/env');
 const { getLlmProvider } = require('../providers/llm.provider');
-const { getRagRetriever, ROLE_ACCESS_SCOPE } = require('../providers/rag-retriever.provider');
+const { getRagRetriever } = require('../providers/rag-retriever.provider');
 const repository = require('../repositories/ai-assistant.repository');
 const safetyService = require('./ai-safety.service');
 const usageService = require('./ai-usage.service');
 const contextService = require('./ai-context.service');
 const assistantService = require('./ai-assistant.service');
 const verificationService = require('./ai-answer-verification.service');
+const accessService = require('./ai-access.service');
+const examQuestionIndex = require('./exam-question-index.service');
 const { buildMenteePrompt } = require('../prompts/mentee.prompt');
 const { buildMentorPrompt } = require('../prompts/mentor.prompt');
-const { buildSourcesFooter } = require('../prompts/system.prompt');
+const { buildSourcesFooter, EXAM_PROTECTION_NOTICE } = require('../prompts/system.prompt');
 
 const CHAT_ROLES = Object.freeze([Role.MENTEE, Role.MENTOR, Role.FACILITY_ADMIN, Role.ADMIN]);
 
@@ -125,7 +127,7 @@ async function runGenerationPipeline({ provider, prompt, question, chunks, role,
 	throw lastTechnicalError;
 }
 
-async function sendMessage({ user, conversationId, content, llm, retriever, verifier } = {}) {
+async function sendMessage({ user, conversationId, content, llm, retriever, verifier, accessScope, examIndex } = {}) {
 	const role = String(user?.role || '').toLowerCase();
 	if (!CHAT_ROLES.includes(role)) {
 		throw new AppError('Your role does not have access to the AI assistant.', 403, 'FORBIDDEN');
@@ -204,13 +206,41 @@ async function sendMessage({ user, conversationId, content, llm, retriever, veri
 	try {
 		const context = await contextService.buildAssistantContext(user);
 		const rag = retriever || getRagRetriever();
-		const rawChunks = await rag.retrieve({
-			query: text,
-			filters: {
-				accessScope: ROLE_ACCESS_SCOPE[role] || 'all',
-			},
-		});
+		const resolved = accessScope || await accessService.resolveRetrievalScope(user);
+		const scope = typeof resolved === 'string'
+			? { accessScope: resolved, allowedThematicAreaIds: null }
+			: resolved;
+		const index = examIndex === undefined ? examQuestionIndex : examIndex;
+
+		// Retrieval and exam-question recognition run in parallel. Exam matches
+		// never enter the retrieval context — they only switch the response
+		// into conceptual-guidance mode.
+		const [rawChunks, examMatch] = await Promise.all([
+			rag.retrieve({
+				query: text,
+				filters: {
+					accessScope: scope.accessScope,
+					allowedThematicAreaIds: scope.allowedThematicAreaIds,
+					excludeExamContent: true,
+				},
+			}),
+			index
+				? index.matchExamQuestion({ query: text, llm: provider }).catch((error) => {
+					console.error('Exam question matching failed:', error?.message || error);
+					return { matched: false };
+				})
+				: Promise.resolve({ matched: false }),
+		]);
 		const chunks = dedupeChunks(rawChunks);
+		const examProtection = examMatch?.matched
+			? {
+				questionClassification: 'protected_exam_related',
+				directAnswerAllowed: false,
+				responseMode: 'conceptual_guidance',
+				examStage: examMatch.stage || null,
+				matchScore: examMatch.score != null ? Number(examMatch.score.toFixed(4)) : null,
+			}
+			: null;
 
 		const history = (await repository.listMessages(conversation.id, { limit: assistantService.HISTORY_LIMIT }))
 			.filter((message) => message.id !== userMessage.id && ['user', 'assistant'].includes(message.role))
@@ -221,13 +251,16 @@ async function sendMessage({ user, conversationId, content, llm, retriever, veri
 			? 'Mentor profile context is available per privacy configuration.'
 			: null;
 
-		const prompt = role === Role.MENTOR || role === Role.FACILITY_ADMIN || role === Role.ADMIN
+		let prompt = role === Role.MENTOR || role === Role.FACILITY_ADMIN || role === Role.ADMIN
 			? buildMentorPrompt({ question: text, history, chunks, mentorContext })
-			: buildMenteePrompt({ question: text, history, chunks });
+			: buildMenteePrompt({ question: text, history, chunks, learnerScope: scope.learnerScope || null });
 
 		if (safety.notice) {
 			// Patient-data notice is appended as a system-style instruction line.
 			prompt += `\n\nAdditional instruction: ${safety.notice}`;
+		}
+		if (examProtection) {
+			prompt += `\n\n${EXAM_PROTECTION_NOTICE}`;
 		}
 
 		const pipeline = await runGenerationPipeline({
@@ -371,6 +404,7 @@ async function sendMessage({ user, conversationId, content, llm, retriever, veri
 				verificationModel: pipeline.verification?.model || null,
 				fallbackUsed: Boolean(pipeline.fallbackUsed),
 				generationAttempts: pipeline.attempts.length,
+				...(examProtection || {}),
 				createdAt: assistantMessage.created_at,
 			},
 			sources,
