@@ -3020,19 +3020,19 @@ components:
           description: Minimum post-test score required to pass.
         practical_threshold:
           type: integer
-          minimum: 1
-          maximum: 5
-          description: Minimum practical assessment score (1-5 scale) required to pass.
+          minimum: 0
+          maximum: 100
+          description: Minimum practical assessment percentage (0-100) required to pass.
         is_active: { type: boolean }
     AssessmentPassingRuleCreateRequest:
       type: object
-      description: Threshold fields are pre_test_threshold (0-100, informational), post_test_threshold (0-100, mandatory), and practical_threshold (1-5, mandatory).
+      description: Threshold fields are pre_test_threshold (0-100, informational), post_test_threshold (0-100, mandatory), and practical_threshold (0-100 percentage, mandatory).
       properties:
         cycle_id: { type: integer, minimum: 1 }
         thematic_area_id: { type: integer, minimum: 1 }
         pre_test_threshold: { type: number, minimum: 0, maximum: 100 }
         post_test_threshold: { type: number, minimum: 0, maximum: 100 }
-        practical_threshold: { type: integer, minimum: 1, maximum: 5 }
+        practical_threshold: { type: integer, minimum: 0, maximum: 100 }
     AssessmentPassingRuleUpdateRequest:
       type: object
       properties:
@@ -3040,7 +3040,7 @@ components:
         thematic_area_id: { type: integer, minimum: 1 }
         pre_test_threshold: { type: number, minimum: 0, maximum: 100 }
         post_test_threshold: { type: number, minimum: 0, maximum: 100 }
-        practical_threshold: { type: integer, minimum: 1, maximum: 5 }
+        practical_threshold: { type: integer, minimum: 0, maximum: 100 }
         is_active: { type: boolean }
     AssessmentEligibilityResponse:
       type: object
@@ -3088,6 +3088,10 @@ components:
       type: object
       properties:
         score: { type: number, nullable: true }
+        score_percentage:
+          type: number
+          nullable: true
+          description: Practical component only — the legacy 1-5 practical score expressed as a percentage (score * 20).
         minimum_score: { type: number, nullable: true }
         status:
           type: string
@@ -6909,7 +6913,7 @@ paths:
                     items: { $ref: '#/components/schemas/AssessmentPassingRule' }
     post:
       summary: Create an assessment passing rule
-      description: Creates a passing rule for a scope (system-wide when cycle_id and thematic_area_id are null). Only one active rule may exist per scope. Thresholds are pre_test_threshold (0-100), post_test_threshold (0-100), and practical_threshold (1-5). System Admin only.
+      description: Creates a passing rule for a scope (system-wide when cycle_id and thematic_area_id are null). Only one active rule may exist per scope. Thresholds are pre_test_threshold (0-100), post_test_threshold (0-100), and practical_threshold (0-100 percentage). System Admin only.
       tags: [Assessment Passing Rules]
       security:
         - bearerAuth: []

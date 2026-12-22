@@ -19,7 +19,7 @@ const AssessmentStatus = require('../../src/enums/assessment-status.enum');
 const defaultCertificateIssuance = async () => ({ status: 'not_eligible', issued: false, eligible: false });
 certificatesService.issueCertificateForAssessment = defaultCertificateIssuance;
 
-function stubActivePassingRule(rule = { id: 1, cycle_id: null, thematic_area_id: null, pre_test_threshold: 70, post_test_threshold: 80, practical_threshold: 3, is_active: true }) {
+function stubActivePassingRule(rule = { id: 1, cycle_id: null, thematic_area_id: null, pre_test_threshold: 70, post_test_threshold: 80, practical_threshold: 60, is_active: true }) {
 	const original = passingRulesService.getActivePassingRule;
 	passingRulesService.getActivePassingRule = async () => rule;
 	return () => { passingRulesService.getActivePassingRule = original; };
@@ -91,7 +91,7 @@ test('submitted practical results notify both scoped participants with the persi
   };
   learningRepository.hasActiveModuleAssignment = async () => true;
   learningRepository.hasModuleMentorAccess = async () => true;
-  passingRulesService.getActivePassingRule = async () => ({ practical_threshold: 3 });
+  passingRulesService.getActivePassingRule = async () => ({ practical_threshold: 60 });
   passingRulesService.ruleThresholds = () => ({ practical: 3 });
   notificationService.publishEventForActiveAssignment = async (event) => {
     assert.equal(committed, true);

@@ -56,7 +56,7 @@ function stubRatedEvaluation({ checklist, capturedItemRows = [], existingResult 
 		}),
 		stub(passingRulesService, {
 			getActivePassingRule: async () => ({
-				pre_test_threshold: 50, post_test_threshold: 70, practical_threshold: 3,
+				pre_test_threshold: 50, post_test_threshold: 70, practical_threshold: 60,
 			}),
 		}),
 		stub(models.sequelize, { transaction: async (callback) => callback({}) }),
@@ -266,7 +266,7 @@ test('duplicate checklist item responses are rejected', async () => {
 	}
 });
 
-function stubEligibility({ progressModules = [], modules = [], checklists = [], resultRows = [], assessmentOverrides = {}, practicalThreshold = 3 }) {
+function stubEligibility({ progressModules = [], modules = [], checklists = [], resultRows = [], assessmentOverrides = {}, practicalThreshold = 60 }) {
 	const assessment = {
 		id: 1, mentee_id: 20, mentor_id: 10, status: 'finalized', facility_id: 1,
 		cycle_id: 1, thematic_area_id: 1, prerequisites_met: true,
@@ -378,7 +378,7 @@ test('thematic percentage below the configured threshold fails', async () => {
 	// Mean = (20 + 100) / 2 = 60%. Threshold 4 -> 80% required -> FAIL.
 	const resultRows = [moduleResult(7, 'Procedure A', 5, 1, 5), moduleResult(8, 'Procedure B', 6, 5, 5)];
 	const restore = stubEligibility({
-		progressModules: progress, modules, checklists, resultRows, practicalThreshold: 4,
+		progressModules: progress, modules, checklists, resultRows, practicalThreshold: 80,
 	});
 	try {
 		const result = await assessmentsService.getCertificateEligibility(1, { role: 'admin' });
@@ -398,7 +398,7 @@ test('raising the configured threshold changes subsequent eligibility', async ()
 	// 4/5 -> 80%.
 	const resultRows = [moduleResult(7, 'Procedure A', 5, 4, 5)];
 
-	let restore = stubEligibility({ progressModules: progress, modules, checklists, resultRows, practicalThreshold: 3 });
+	let restore = stubEligibility({ progressModules: progress, modules, checklists, resultRows, practicalThreshold: 60 });
 	try {
 		const result = await assessmentsService.getCertificateEligibility(1, { role: 'admin' });
 		assert.strictEqual(result.components.practical.status, 'passed');
@@ -407,7 +407,7 @@ test('raising the configured threshold changes subsequent eligibility', async ()
 	}
 
 	// Same data, threshold raised to 5 (100%) -> FAIL.
-	restore = stubEligibility({ progressModules: progress, modules, checklists, resultRows, practicalThreshold: 5 });
+	restore = stubEligibility({ progressModules: progress, modules, checklists, resultRows, practicalThreshold: 100 });
 	try {
 		const result = await assessmentsService.getCertificateEligibility(1, { role: 'admin' });
 		assert.strictEqual(result.components.practical.status, 'failed');

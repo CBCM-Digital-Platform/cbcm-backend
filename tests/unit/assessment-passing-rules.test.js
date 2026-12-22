@@ -12,7 +12,7 @@ test('list passing rules for system admin', async () => {
 		findMany: repository.findMany,
 	};
 	repository.findMany = async () => [
-		{ id: 1, criteria_min_score: 70, theory_min_score: 80, practical_min_score: 3, is_active: true },
+		{ id: 1, criteria_min_score: 70, theory_min_score: 80, practical_min_score: 60, is_active: true },
 	];
 	try {
 		const result = await service.listPassingRules({}, { id: 1, role: 'admin' });
@@ -69,10 +69,10 @@ test('create passing rule with valid thresholds', async () => {
 		findById: repository.findById,
 	};
 	repository.create = async (data) => ({ id: 1, ...data });
-	repository.findById = async (id) => ({ id, criteria_min_score: 75, theory_min_score: 85, practical_min_score: 4 });
+	repository.findById = async (id) => ({ id, criteria_min_score: 75, theory_min_score: 85, practical_min_score: 80 });
 	try {
 		const result = await service.createPassingRule(
-			{ criteria_min_score: 75, theory_min_score: 85, practical_min_score: 4 },
+			{ criteria_min_score: 75, theory_min_score: 85, practical_min_score: 80 },
 			{ id: 1, role: 'admin' }
 		);
 		assert.strictEqual(result.pre_test_threshold, 75);
@@ -84,7 +84,7 @@ test('create passing rule with valid thresholds', async () => {
 
 test('reject invalid practical score threshold', async () => {
 	await assert.rejects(
-		service.createPassingRule({ practical_min_score: 6 }, { id: 1, role: 'admin' }),
+		service.createPassingRule({ practical_min_score: 101 }, { id: 1, role: 'admin' }),
 		{ statusCode: 400 }
 	);
 });
