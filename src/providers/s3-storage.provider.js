@@ -1,8 +1,19 @@
 const { Readable } = require('node:stream');
-const { S3Client, PutObjectCommand, GetObjectCommand, DeleteObjectCommand } = require('@aws-sdk/client-s3');
+const {
+	S3Client,
+	PutObjectCommand,
+	GetObjectCommand,
+	HeadObjectCommand,
+	DeleteObjectCommand,
+} = require('@aws-sdk/client-s3');
 const AppError = require('../errors/app-error');
 const env = require('../config/env');
 const { createStorageKey } = require('./local-storage.provider');
+const {
+	parseContentRangeHeader,
+	resolveByteRange,
+	unsatisfiableRange,
+} = require('../utils/http-range.util');
 
 function storageFailure(error, fallbackMessage) {
 	if (error instanceof AppError) return error;
@@ -101,20 +112,49 @@ function createS3StorageProvider(options = {}) {
 		throw new AppError('Unable to store the uploaded file.', 500, 'STORAGE_ERROR');
 	}
 
-	async function open(storageKey) {
+	async function open(storageKey, { range } = {}) {
 		const key = assertStorageKey(storageKey);
+		const keyForObject = objectKey(keyPrefix, key);
+		let resolvedRange = null;
+		let totalSizeBytes;
 		try {
+			if (range) {
+				const head = await client.send(new HeadObjectCommand({
+					Bucket: bucket,
+					Key: keyForObject,
+				}));
+				totalSizeBytes = Number(head.ContentLength);
+				resolvedRange = resolveByteRange(range, totalSizeBytes);
+			}
 			const result = await client.send(new GetObjectCommand({
 				Bucket: bucket,
-				Key: objectKey(keyPrefix, key),
+				Key: keyForObject,
+				...(resolvedRange ? { Range: `bytes=${resolvedRange.start}-${resolvedRange.end}` } : {}),
 			}));
+			const responseRange = resolvedRange ? parseContentRangeHeader(result.ContentRange) : null;
+			if (resolvedRange && (
+				result.$metadata?.httpStatusCode !== 206
+				|| !responseRange
+				|| responseRange.start !== resolvedRange.start
+				|| responseRange.end !== resolvedRange.end
+				|| responseRange.totalSize !== totalSizeBytes
+				|| Number(result.ContentLength) !== resolvedRange.sizeBytes
+			)) {
+				result.Body?.destroy?.();
+				throw new AppError('S3 returned an invalid partial response.', 502, 'STORAGE_ERROR');
+			}
 			return {
 				storageKey: key,
 				sizeBytes: Number(result.ContentLength || 0),
+				totalSizeBytes: totalSizeBytes ?? Number(result.ContentLength || 0),
+				range: responseRange,
 				stream: toStream(result.Body),
 			};
 		} catch (error) {
 			if (error instanceof AppError) throw error;
+			if (error?.$metadata?.httpStatusCode === 416 && totalSizeBytes !== undefined) {
+				throw unsatisfiableRange(totalSizeBytes);
+			}
 			if (isMissingObject(error)) {
 				throw new AppError('The requested file was not found.', 404, 'FILE_NOT_FOUND');
 			}

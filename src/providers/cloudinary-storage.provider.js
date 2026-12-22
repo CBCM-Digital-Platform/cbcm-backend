@@ -3,6 +3,13 @@ const AppError = require('../errors/app-error');
 const env = require('../config/env');
 const { getCloudinary, cloudinaryMaxFileSizeBytes } = require('../config/cloudinary');
 const { createStorageKey } = require('./local-storage.provider');
+const {
+	formatByteRangeHeader,
+	parseContentRangeHeader,
+	parseUnsatisfiedContentRangeHeader,
+	resolveByteRange,
+	unsatisfiableRange,
+} = require('../utils/http-range.util');
 
 const CONTEXT_FOLDERS = Object.freeze({
 	resource: 'resources',
@@ -28,6 +35,15 @@ const SAFE_FOLDER_SEGMENT = /^[a-z0-9][a-z0-9-]{0,49}$/;
 function storageFailure(error, fallbackMessage) {
 	if (error instanceof AppError) return error;
 	return new AppError(fallbackMessage, 500, 'STORAGE_ERROR');
+}
+
+async function cancelResponseBody(response) {
+	if (!response?.body?.cancel) return;
+	try {
+		await response.body.cancel();
+	} catch (error) {
+		throw storageFailure(error, 'Unable to close the storage response.');
+	}
 }
 
 function folderForContext(context) {
@@ -136,7 +152,7 @@ function createCloudinaryStorageProvider(options = {}) {
 		};
 	}
 
-	async function open(storageKey, { resourceType, format } = {}) {
+	async function open(storageKey, { resourceType, format, range } = {}) {
 		const publicId = assertPublicId(storageKey);
 		const sdkClient = sdk();
 
@@ -149,19 +165,83 @@ function createCloudinaryStorageProvider(options = {}) {
 
 		let response;
 		try {
-			response = await fetchImpl(url);
+			response = await fetchImpl(url, range
+				? { headers: { Range: formatByteRangeHeader(range) } }
+				: undefined);
 		} catch (error) {
 			throw storageFailure(error, 'Unable to read the stored file.');
 		}
 		if (response?.status === 404) {
 			throw new AppError('The requested file was not found.', 404, 'FILE_NOT_FOUND');
 		}
-		if (!response || !response.ok || !response.body) {
+		if (!response) {
 			throw new AppError('Unable to read the stored file.', 500, 'STORAGE_ERROR');
 		}
+		if (range && response.status === 416) {
+			const size = parseUnsatisfiedContentRangeHeader(response.headers?.get?.('content-range'));
+			await cancelResponseBody(response);
+			if (size === null) {
+				throw new AppError('Cloudinary returned an invalid range error response.', 502, 'STORAGE_ERROR');
+			}
+			throw unsatisfiableRange(size);
+		}
+		if (range && response.status !== 206) {
+			await cancelResponseBody(response);
+			if (response.status === 200) {
+				throw new AppError(
+					'The storage provider did not honor the requested byte range.',
+					502,
+					'RANGE_NOT_SUPPORTED'
+				);
+			}
+			throw new AppError('Unable to read the requested file range.', 502, 'STORAGE_ERROR');
+		}
+		if (!range && response.ok && response.status !== 200) {
+			await cancelResponseBody(response);
+			throw new AppError('The storage provider returned an invalid full-file response.', 502, 'STORAGE_ERROR');
+		}
+		if (!response.ok || !response.body) {
+			throw new AppError('Unable to read the stored file.', 500, 'STORAGE_ERROR');
+		}
+
+		let resolvedRange = null;
+		const contentLengthHeader = response.headers?.get?.('content-length');
+		let sizeBytes = contentLengthHeader === null || contentLengthHeader === undefined
+			? null
+			: Number(contentLengthHeader);
+		let totalSizeBytes = sizeBytes;
+		if (sizeBytes !== null && (!Number.isSafeInteger(sizeBytes) || sizeBytes < 0)) {
+			await cancelResponseBody(response);
+			throw new AppError('Cloudinary returned an invalid content length.', 502, 'STORAGE_ERROR');
+		}
+		if (range) {
+			const responseRange = parseContentRangeHeader(response.headers?.get?.('content-range'));
+			if (!responseRange) {
+				await cancelResponseBody(response);
+				throw new AppError('Cloudinary returned an invalid partial response.', 502, 'STORAGE_ERROR');
+			}
+			try {
+				resolvedRange = resolveByteRange(range, responseRange.totalSize);
+			} catch (error) {
+				await cancelResponseBody(response);
+				if (error.code !== 'RANGE_NOT_SATISFIABLE') throw error;
+				throw new AppError('Cloudinary returned an invalid partial response.', 502, 'STORAGE_ERROR');
+			}
+			if (responseRange.start !== resolvedRange.start
+				|| responseRange.end !== resolvedRange.end
+				|| (sizeBytes !== null && sizeBytes !== resolvedRange.sizeBytes)) {
+				await cancelResponseBody(response);
+				throw new AppError('Cloudinary returned an invalid partial response.', 502, 'STORAGE_ERROR');
+			}
+			sizeBytes = resolvedRange.sizeBytes;
+			totalSizeBytes = resolvedRange.totalSize;
+		}
+
 		return {
 			storageKey: publicId,
-			sizeBytes: Number(response.headers?.get?.('content-length') || 0),
+			sizeBytes,
+			totalSizeBytes,
+			range: resolvedRange,
 			stream: Readable.fromWeb(response.body),
 		};
 	}

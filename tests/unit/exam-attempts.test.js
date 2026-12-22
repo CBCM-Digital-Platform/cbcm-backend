@@ -8,6 +8,7 @@ const attemptsRepository = require('../../src/repositories/exam-attempts.reposit
 const eligibilityService = require('../../src/services/exam-eligibility.service');
 const attemptsService = require('../../src/services/exam-attempts.service');
 const submissionService = require('../../src/services/exam-submission.service');
+const notificationService = require('../../src/services/notifications.service');
 const { validateAnswers } = submissionService;
 const {
 	parseDurationConfiguration,
@@ -223,9 +224,13 @@ test('submitting timed PRE_TEST preserves the legacy result workflow and exam ID
 			answerKey: { correct_option_id: 1001 },
 		}],
 	};
-	const stored = { submission: null, answers: [], result: null, submissionWrites: 0, resultWrites: 0 };
+	const stored = { submission: null, answers: [], result: null, submissionWrites: 0, resultWrites: 0, notificationCalls: [], transactionCommitted: false };
 	const restoreModels = replace(models.sequelize, {
-		transaction: async (callback) => callback({ LOCK: { UPDATE: 'UPDATE' } }),
+		transaction: async (callback) => {
+			const result = await callback({ LOCK: { UPDATE: 'UPDATE' } });
+			stored.transactionCommitted = true;
+			return result;
+		},
 	});
 	const restoreLearningModules = replace(models.LearningModule, {
 		findAll: async () => [],
@@ -260,6 +265,13 @@ test('submitting timed PRE_TEST preserves the legacy result workflow and exam ID
 		assertMenteeExamScope: async () => true,
 		assertExamEligibility: async () => true,
 	});
+	const restoreNotifications = replace(notificationService, {
+		publishEventForActiveAssignment: async (event) => {
+			assert.equal(stored.transactionCommitted, true);
+			stored.notificationCalls.push(event);
+			return [];
+		},
+	});
 
 	try {
 		const submitted = await attemptsService.submitAttempt({ examId: 12, attemptId: 601, actor });
@@ -270,6 +282,11 @@ test('submitting timed PRE_TEST preserves the legacy result workflow and exam ID
 		assert.equal(stored.submission.stage, 'PRE_TEST');
 		assert.equal(stored.result.submission_id, stored.submission.id);
 		assert.equal(stored.answers.length, 1);
+		assert.equal(stored.notificationCalls[0].eventType, 'exam.pre_test_completed');
+		assert.equal(stored.notificationCalls[0].referenceType, 'exam_submission_result');
+		assert.equal(stored.notificationCalls[0].referenceId, 700);
+		assert.equal(stored.notificationCalls[0].eventKey, 'exam-submission-result:700:completed');
+		assert.equal(stored.notificationCalls[0].menteeId, actor.id);
 
 		const results = await submissionService.getMyResults({ examId: submitted.examId, actor });
 		assert.deepEqual(results.results.map(({ stage, percentage }) => ({ stage, percentage })), [
@@ -283,7 +300,10 @@ test('submitting timed PRE_TEST preserves the legacy result workflow and exam ID
 		await attemptsService.submitAttempt({ examId: 12, attemptId: 601, actor });
 		assert.equal(stored.submissionWrites, 1);
 		assert.equal(stored.resultWrites, 1);
+		assert.equal(stored.notificationCalls.length, 2);
+		assert.equal(stored.notificationCalls[0].eventKey, stored.notificationCalls[1].eventKey);
 	} finally {
+		restoreNotifications();
 		restoreEligibility();
 		restoreRepository();
 		restoreExams();

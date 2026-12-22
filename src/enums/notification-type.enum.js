@@ -14,6 +14,12 @@ module.exports = Object.freeze({
 	ASSESSMENT_REVIEWED: 'assessment_reviewed',
 	CERTIFICATE_ISSUED: 'certificate_issued',
 	RESOURCE_ASSIGNED: 'resource_assigned',
+	RESOURCE_COMPLETED: 'resource_completed',
+	BATCH_COMPLETED: 'batch_completed',
+	PRE_TEST_COMPLETED: 'pre_test_completed',
+	POST_TEST_AUTHORIZED: 'post_test_authorized',
+	POST_TEST_COMPLETED: 'post_test_completed',
+	PRACTICAL_RESULT_SUBMITTED: 'practical_result_submitted',
 	LEARNING_MODULE_ACCESS_GRANTED: 'learning_module_access_granted',
 	CYCLE_STATUS_CHANGED: 'cycle_status_changed',
 });

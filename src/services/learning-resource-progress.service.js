@@ -264,13 +264,14 @@ async function updateProgressForContext({ menteeId, moduleId, context, transacti
 
 async function confirmProgress({ menteeId, module, cycleId }) {
 	const context = await resolveContext({ menteeId, module, cycleId });
-	return models.sequelize.transaction((transaction) => updateProgressForContext({
+	const progress = await models.sequelize.transaction((transaction) => updateProgressForContext({
 		menteeId,
 		moduleId: module.id,
 		context,
 		transaction,
 		confirm: true,
 	}));
+	return { progress, context };
 }
 
 async function refreshAfterResourceCompletion({ menteeId, assignment, transaction }) {

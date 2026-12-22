@@ -20,6 +20,31 @@ describe('Swagger / OpenAPI Configuration Validation', () => {
 		assert.ok(doc.components.schemas, 'Specification should define component schemas');
 	});
 
+	it('documents Range responses and headers on both resource content endpoints', () => {
+		const doc = yaml.load(fs.readFileSync(specPath, 'utf8'));
+		const endpoints = [
+			'/api/v1/resources/{id}/content',
+			'/api/v1/learning/my/resources/{resourceId}/content',
+		];
+
+		for (const endpoint of endpoints) {
+			const operation = doc.paths[endpoint].get;
+			assert.equal(operation.parameters.find((parameter) => parameter.name === 'Range').in, 'header');
+			assert.deepEqual(
+				Object.keys(operation.responses).filter((status) => ['200', '206', '400', '416', '502'].includes(status)).sort(),
+				['200', '206', '400', '416', '502']
+			);
+			assert.ok(operation.responses['200'].headers['Accept-Ranges']);
+			assert.ok(operation.responses['200'].headers['Content-Length']);
+			assert.ok(operation.responses['206'].headers['Accept-Ranges']);
+			assert.ok(operation.responses['206'].headers['Content-Range']);
+			assert.ok(operation.responses['206'].headers['Content-Length']);
+			assert.ok(operation.responses['416'].headers['Content-Range']);
+			assert.ok(operation.responses['401']);
+			assert.ok(operation.responses['403']);
+		}
+	});
+
 	it('documents thematic-area materials without a module_id requirement', () => {
 		const doc = yaml.load(fs.readFileSync(specPath, 'utf8'));
 		const request = doc.components.schemas.CreateResourceRequest;

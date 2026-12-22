@@ -1059,6 +1059,15 @@ components:
           example: https://example.org/avatar.png
     Notification:
       type: object
+      description: |
+        Notification contract and mobile destinations:
+        - resource_completed: referenceType resource_assignment; referenceId is ResourceAssignment.id; mentee and active assigned mentor; completed resource/details.
+        - batch_completed: referenceType learning_module; referenceId is LearningModule.id; mentee and active assigned mentor; completed module/batch details.
+        - pre_test_completed: referenceType exam_submission_result; referenceId is ExamSubmissionResult.id; mentee and active assigned mentor; PRE_TEST result screen.
+        - post_test_authorized: referenceType exam_post_test_access_grant; referenceId is ExamPostTestAccessGrant.id; mentee only; POST_TEST screen ready to start. This is an individual mentor grant, not Super Admin question-set authorization.
+        - post_test_completed: referenceType exam_submission_result; referenceId is ExamSubmissionResult.id; mentee and active assigned mentor; POST_TEST result screen.
+        - resource_assigned: referenceType resource_assignment; referenceId is ResourceAssignment.id; preserves the existing mentee, assigning mentor, admin, and facility-admin recipients; assigned resource/details.
+        - practical_result_submitted: referenceType assessment_practical_result; referenceId is AssessmentPracticalResult.id; mentee and active assigned mentor; practical result/details.
       required:
         - id
         - type
@@ -1071,7 +1080,7 @@ components:
           example: 12
         type:
           type: string
-          description: Current event types include message_received, learning_module_published, and learning_module_assigned.
+          description: 'Current values include resource_completed, batch_completed, pre_test_completed, post_test_authorized, post_test_completed, resource_assigned, and practical_result_submitted.'
           example: message_received
         title:
           type: string
@@ -3634,6 +3643,98 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/NotificationListResponse'
+          examples:
+            resourceCompleted:
+              summary: Resource completed
+              value:
+                success: true
+                data:
+                  - id: 101
+                    type: resource_completed
+                    title: Resource completed
+                    body: 'You completed the learning resource "Clinical resource".'
+                    isRead: false
+                    referenceType: resource_assignment
+                    referenceId: 41
+                    createdAt: '2026-12-20T00:00:00.000Z'
+            batchCompleted:
+              summary: Batch/module completed
+              value:
+                success: true
+                data:
+                  - id: 102
+                    type: batch_completed
+                    title: Batch completed
+                    body: 'You completed the learning module "Learning module".'
+                    isRead: false
+                    referenceType: learning_module
+                    referenceId: 7
+                    createdAt: '2026-12-20T00:00:00.000Z'
+            preTestCompleted:
+              summary: PRE_TEST result
+              value:
+                success: true
+                data:
+                  - id: 103
+                    type: pre_test_completed
+                    title: PRE_TEST completed
+                    body: 'Your PRE_TEST result: 8 of 10 marks (80%).'
+                    isRead: false
+                    referenceType: exam_submission_result
+                    referenceId: 56
+                    createdAt: '2026-12-20T00:00:00.000Z'
+            postTestAuthorized:
+              summary: Mentor grants individual POST_TEST access
+              value:
+                success: true
+                data:
+                  - id: 104
+                    type: post_test_authorized
+                    title: POST_TEST Authorized
+                    body: 'Your mentor has authorized you to take the POST_TEST. You can now start your assessment.'
+                    isRead: false
+                    referenceType: exam_post_test_access_grant
+                    referenceId: 33
+                    createdAt: '2026-12-20T00:00:00.000Z'
+            postTestCompleted:
+              summary: POST_TEST result
+              value:
+                success: true
+                data:
+                  - id: 105
+                    type: post_test_completed
+                    title: POST_TEST completed
+                    body: 'Your POST_TEST result: 9 of 10 marks (90%).'
+                    isRead: false
+                    referenceType: exam_submission_result
+                    referenceId: 57
+                    createdAt: '2026-12-20T00:00:00.000Z'
+            resourceAssigned:
+              summary: Resource assigned
+              value:
+                success: true
+                data:
+                  - id: 106
+                    type: resource_assigned
+                    title: Learning resource assigned
+                    body: 'The learning resource "Clinical resource" has been assigned to a mentee.'
+                    isRead: false
+                    referenceType: resource_assignment
+                    referenceId: 42
+                    createdAt: '2026-12-20T00:00:00.000Z'
+            practicalResultSubmitted:
+              summary: Practical result submitted
+              value:
+                success: true
+                data:
+                  - id: 107
+                    type: practical_result_submitted
+                    title: Practical assessment result submitted
+                    body: 'Your practical assessment for Procedure A was submitted: 88%.'
+                    isRead: false
+                    referenceType: assessment_practical_result
+                    referenceId: 88
+                    createdAt: '2026-12-20T00:00:00.000Z'
     NotificationItem:
       description: Notification returned.
       content:
@@ -7938,14 +8039,83 @@ paths:
           schema:
             type: integer
             minimum: 1
+        - in: header
+          name: Range
+          required: false
+          schema:
+            type: string
+          description: Single byte range (bounded, open-ended, or suffix). Malformed and multipart ranges return 400.
       responses:
         '200':
-          description: Binary resource content
+          description: Full binary resource content when Range is absent.
+          headers:
+            Accept-Ranges:
+              description: Indicates byte-range support.
+              schema:
+                type: string
+                example: bytes
+            Content-Length:
+              description: Number of bytes in the full response.
+              schema:
+                type: integer
+                format: int64
           content:
             application/octet-stream:
               schema:
                 type: string
                 format: binary
+        '206':
+          description: Requested byte range of the resource.
+          headers:
+            Accept-Ranges:
+              description: Indicates byte-range support.
+              schema:
+                type: string
+                example: bytes
+            Content-Range:
+              description: Byte interval and total resource size.
+              schema:
+                type: string
+                example: bytes 0-1048575/104857600
+            Content-Length:
+              description: Number of bytes in this partial response.
+              schema:
+                type: integer
+                format: int64
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '400':
+          description: Malformed or unsupported multipart Range request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '416':
+          description: No bytes in the requested range are satisfiable.
+          headers:
+            Accept-Ranges:
+              description: Indicates byte-range support.
+              schema:
+                type: string
+                example: bytes
+            Content-Range:
+              description: Current resource size for an unsatisfiable range.
+              schema:
+                type: string
+                example: bytes */104857600
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '502':
+          description: The configured storage provider did not return a valid partial response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -7998,14 +8168,83 @@ paths:
             type: integer
             minimum: 1
           description: Resource ID
+        - in: header
+          name: Range
+          required: false
+          schema:
+            type: string
+          description: Single byte range (bounded, open-ended, or suffix). Malformed and multipart ranges return 400.
       responses:
         '200':
-          description: Binary file stream
+          description: Full binary file stream when Range is absent.
+          headers:
+            Accept-Ranges:
+              description: Indicates byte-range support.
+              schema:
+                type: string
+                example: bytes
+            Content-Length:
+              description: Number of bytes in the full response.
+              schema:
+                type: integer
+                format: int64
           content:
             application/octet-stream:
               schema:
                 type: string
                 format: binary
+        '206':
+          description: Requested byte range of the file.
+          headers:
+            Accept-Ranges:
+              description: Indicates byte-range support.
+              schema:
+                type: string
+                example: bytes
+            Content-Range:
+              description: Byte interval and total file size.
+              schema:
+                type: string
+                example: bytes 0-1048575/104857600
+            Content-Length:
+              description: Number of bytes in this partial response.
+              schema:
+                type: integer
+                format: int64
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '400':
+          description: Malformed or unsupported multipart Range request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '416':
+          description: No bytes in the requested range are satisfiable.
+          headers:
+            Accept-Ranges:
+              description: Indicates byte-range support.
+              schema:
+                type: string
+                example: bytes
+            Content-Range:
+              description: Current file size for an unsatisfiable range.
+              schema:
+                type: string
+                example: bytes */104857600
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '502':
+          description: The configured storage provider did not return a valid partial response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '401':
           description: Unauthorized
           content:

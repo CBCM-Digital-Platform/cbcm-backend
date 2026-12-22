@@ -269,7 +269,20 @@ const confirmModuleCompletion = async ({ menteeId, moduleId, cycleId }) => {
 	if (typeof resourceProgressService.confirmProgress !== 'function') {
 		throw new AppError('Module completion confirmation dependency is unavailable.', 500, 'SERVICE_UNAVAILABLE');
 	}
-	return resourceProgressService.confirmProgress({ menteeId, module, cycleId });
+	const { progress, context } = await resourceProgressService.confirmProgress({ menteeId, module, cycleId });
+	await notificationService.publishEventForActiveAssignment({
+		eventType: 'batch.completed',
+		eventKey: `learning-module-progress:${progress.id}:completed`,
+		referenceType: 'learning_module',
+		referenceId: Number(module.id),
+		menteeId,
+		facilityId: context.facility_id,
+		cycleId: context.cycle_id,
+		thematicAreaId: context.thematic_area_id,
+		title: 'Batch completed',
+		body: `You completed the learning module "${module.title}".`,
+	});
+	return progress;
 };
 
 
