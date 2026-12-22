@@ -12,7 +12,6 @@ const assignmentsRepository = require('../../src/repositories/assignments.reposi
 const learningRepository = require('../../src/repositories/learning.repository');
 const progressService = require('../../src/services/progress.service');
 const passingRulesService = require('../../src/services/assessment-passing-rules.service');
-const learningRepository = require('../../src/repositories/learning.repository');
 const notificationService = require('../../src/services/notifications.service');
 const certificatesService = require('../../src/services/certificates.service');
 const AssessmentStatus = require('../../src/enums/assessment-status.enum');
