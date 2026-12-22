@@ -25,7 +25,7 @@ function buildMentorPrompt({ question, history = [], chunks = [], mentorContext 
 		historyText,
 		`Mentor question: ${question}`,
 		'',
-		'Answer using the knowledge sources and authorized context above. Cite sources inline as [source N] where applicable. Clearly label any recommendations as suggestions requiring mentor review. If sources are insufficient, state that clearly.',
+		'Always provide a helpful answer using the knowledge sources and authorized context above. Cite sources inline as [source N] where applicable. Clearly label any recommendations as suggestions requiring mentor review. If the sources do not cover the topic, state clearly that it is not included in the uploaded CBCM materials, then give general guidance labelled as such.',
 	].filter((line) => line !== undefined).join('\n');
 }
 

@@ -44,7 +44,7 @@ function buildMenteePrompt({ question, history = [], chunks = [], learnerScope =
 		historyText,
 		`Mentee question: ${question}`,
 		'',
-		'Answer the question using the knowledge sources above. Cite sources inline as [source N] and end with a "Sources:" list. If the sources are insufficient, state that clearly.',
+		'Always provide a helpful answer. If the sources do not cover the topic, state clearly that it is not included in the uploaded CBCM materials, then give general educational information labelled as such. Cite sources inline as [source N] and end with a "Sources:" list only when sources were actually used.',
 	].filter((line) => line !== undefined).join('\n');
 }
 
