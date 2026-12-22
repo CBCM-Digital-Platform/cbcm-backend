@@ -3,7 +3,7 @@ const usersController = require('../controllers/users.controller');
 const authenticate = require('../middlewares/auth/authenticate.middleware');
 const requireRole = require('../middlewares/auth/require-role.middleware');
 const { validationResult } = require('express-validator');
-const { registerValidation, updateProfileValidation, preferencesValidation, listUsersValidation, userIdValidation, updateUserStatusValidation } = require('../validators/auth.validator');
+const { registerValidation, updateProfileValidation, preferencesValidation, listUsersValidation, userIdValidation, updateUserStatusValidation, updateUserByAdminValidation } = require('../validators/auth.validator');
 const { FACILITY_MANAGEMENT_ROLES } = require('../constants/roles.constants');
 
 const router = express.Router();
@@ -47,7 +47,7 @@ router.get('/me', usersController.getCurrentUser);
 
 router.patch(
   '/me',
-  rejectUnexpectedFields(['full_name', 'phone', 'highest_qualification', 'training_status', 'avatar_url', 'thematic_area_id']),
+  rejectUnexpectedFields(['full_name', 'phone']),
   updateProfileValidation,
   validateRequest,
   usersController.updateCurrentUser
@@ -164,10 +164,84 @@ router.get('/:id', requireRole(FACILITY_MANAGEMENT_ROLES), userIdValidation, val
 router.post(
   '/',
   requireRole(FACILITY_MANAGEMENT_ROLES),
-  rejectUnexpectedFields(['full_name', 'email', 'password', 'role', 'facility_id', 'phone', 'highest_qualification', 'training_status', 'thematic_area_id', 'must_change_password']),
+  rejectUnexpectedFields(['full_name', 'email', 'password', 'role', 'facility_id', 'phone', 'highest_qualification', 'training_status', 'avatar_url', 'thematic_area_id', 'must_change_password']),
   registerValidation,
   validateRequest,
   usersController.createUser
+);
+
+/**
+ * @openapi
+ * /api/v1/users/{id}:
+ *   patch:
+ *     summary: Update a user's profile and account details (administrators only)
+ *     description: >-
+ *       System Admins can update any user; Facility Admins can only update
+ *       users within their own facility and can never modify administrator
+ *       accounts or assign admin-level roles. Editable fields: full_name,
+ *       email, phone, highest_qualification, training_status, avatar_url,
+ *       thematic_area_id (mentors and mentees only), facility_id, role, and an optional
+ *       password reset (sets must_change_password and revokes refresh tokens).
+ *       Account status is managed separately via PATCH /{id}/status.
+ *     tags: [Users]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: integer, minimum: 1 }
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             $ref: '#/components/schemas/UpdateUserRequest'
+ *     responses:
+ *       200:
+ *         description: User updated
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/UserProfileResponse'
+ *       400:
+ *         description: Invalid ID, unsupported fields, or validation error
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/ErrorResponse'
+ *       401:
+ *         description: Missing or invalid access token
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/ErrorResponse'
+ *       403:
+ *         description: Administrator role required, user outside facility scope, or role/facility assignment not permitted
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/ErrorResponse'
+ *       404:
+ *         description: User, facility, or thematic area not found
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/ErrorResponse'
+ *       409:
+ *         description: Email already exists, or administrator cannot change their own role
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/ErrorResponse'
+ */
+router.patch(
+  '/:id',
+  requireRole(FACILITY_MANAGEMENT_ROLES),
+  rejectUnexpectedFields(['full_name', 'email', 'password', 'role', 'facility_id', 'phone', 'highest_qualification', 'training_status', 'avatar_url', 'thematic_area_id']),
+  updateUserByAdminValidation,
+  validateRequest,
+  usersController.updateUser
 );
 
 /**

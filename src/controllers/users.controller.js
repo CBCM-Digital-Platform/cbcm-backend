@@ -76,6 +76,16 @@ async function createUser(req, res) {
   }
 }
 
+async function updateUser(req, res) {
+  try {
+    const payload = matchedData(req, { locations: ['body'] });
+    const user = await authService.updateUserByAdmin(Number(req.params.id), payload, req.user);
+    return successResponse(res, 200, user);
+  } catch (error) {
+    return controllerError(res, error, 'Unable to update the user.');
+  }
+}
+
 async function updateUserStatus(req, res) {
   try {
     const { status } = matchedData(req, { locations: ['body'] });
@@ -94,5 +104,6 @@ module.exports = {
   listUsers,
   getUserById,
   createUser,
+  updateUser,
   updateUserStatus,
 };
