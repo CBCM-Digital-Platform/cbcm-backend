@@ -30,6 +30,24 @@ function updateStatusIfCurrent(id, currentStatus, status, updatedBy, transaction
 	);
 }
 
+function destroy(id, transaction) {
+	return MentorshipCycle.destroy({ where: { id }, ...(transaction && { transaction }) });
+}
+
+function removeAllFacilityAssignments(cycleId, transaction) {
+	return CycleFacility.destroy({
+		where: { cycle_id: cycleId },
+		...(transaction && { transaction }),
+	});
+}
+
+function removeAllThematicAreaAssignments(cycleId, transaction) {
+	return CycleThematicArea.destroy({
+		where: { cycle_id: cycleId },
+		...(transaction && { transaction }),
+	});
+}
+
 function listFacilities(cycleId) {
 	return CycleFacility.findAll({
 		where: { cycle_id: cycleId },
@@ -94,6 +112,9 @@ module.exports = {
 	create,
 	update,
 	updateStatusIfCurrent,
+	destroy,
+	removeAllFacilityAssignments,
+	removeAllThematicAreaAssignments,
 	listFacilities,
 	listFacilitiesByFacility,
 	findFacilityAssignment,

@@ -1,0 +1,28 @@
+module.exports = (sequelize, DataTypes) => sequelize.define('ExamAttemptSession', {
+	id: { type: DataTypes.INTEGER, primaryKey: true, autoIncrement: true },
+	exam_id: { type: DataTypes.INTEGER, allowNull: false },
+	question_set_id: { type: DataTypes.INTEGER, allowNull: false },
+	mentee_id: { type: DataTypes.INTEGER, allowNull: false },
+	stage: { type: DataTypes.STRING, allowNull: false, validate: { isIn: [['PRE_TEST', 'POST_TEST']] } },
+	question_set_version: { type: DataTypes.INTEGER, allowNull: false, validate: { min: 1 } },
+	duration_minutes: { type: DataTypes.INTEGER, allowNull: false, validate: { min: 1, max: 180 } },
+	started_at: { type: DataTypes.DATE, allowNull: false },
+	deadline_at: { type: DataTypes.DATE, allowNull: false },
+	submitted_at: { type: DataTypes.DATE, allowNull: true },
+	finalized_at: { type: DataTypes.DATE, allowNull: true },
+	status: { type: DataTypes.STRING, allowNull: false, defaultValue: 'IN_PROGRESS', validate: { isIn: [['IN_PROGRESS', 'SUBMITTED', 'EXPIRED']] } },
+	time_spent_seconds: { type: DataTypes.INTEGER, allowNull: true, validate: { min: 0 } },
+	created_at: { type: DataTypes.DATE },
+	updated_at: { type: DataTypes.DATE },
+}, {
+	tableName: 'exam_attempt_sessions',
+	timestamps: true,
+	createdAt: 'created_at',
+	updatedAt: 'updated_at',
+	indexes: [
+		{ unique: true, fields: ['id', 'question_set_id'], name: 'uq_exam_attempt_sessions_id_set' },
+		{ unique: true, fields: ['exam_id', 'mentee_id', 'stage'], where: { status: 'IN_PROGRESS' }, name: 'uq_exam_attempt_sessions_active_scope' },
+		{ fields: ['deadline_at', 'id'], where: { status: 'IN_PROGRESS' }, name: 'idx_exam_attempt_sessions_expiry' },
+		{ fields: ['mentee_id', 'exam_id', 'stage', 'started_at'], name: 'idx_exam_attempt_sessions_owner' },
+	],
+});

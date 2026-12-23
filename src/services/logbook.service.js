@@ -11,12 +11,30 @@ async function getLogbookAssignmentRecipients(entry) {
 		where: { mentee_id: entry.mentee_id, status: 'assigned' },
 		attributes: ['mentor_id', 'facility_id'],
 	});
+	const encounter = entry.encounter_id
+		? await ClinicalEncounter.findOne({
+			where: { id: entry.encounter_id, mentee_id: entry.mentee_id },
+			attributes: ['id', 'assignment_id'],
+		})
+		: null;
+	const assignment = encounter?.assignment_id
+		? await Assignment.findOne({
+			where: { id: encounter.assignment_id, mentee_id: entry.mentee_id },
+			attributes: ['id', 'mentee_id', 'cycle_id', 'thematic_area_id'],
+		})
+		: null;
 	return {
 		mentorIds: assignments.map((assignment) => assignment.mentor_id),
 		facilityIds: [
 			...assignments.map((assignment) => assignment.facility_id),
 			entry.mentee?.facility_id,
 		].filter(Boolean),
+		context: {
+			menteeId: entry.mentee_id,
+			assignmentId: assignment?.id,
+			thematicAreaId: entry.thematic_area_id ?? assignment?.thematic_area_id,
+			cycleId: assignment?.cycle_id,
+		},
 	};
 }
 
@@ -338,6 +356,7 @@ async function submitLogbook(id, actor) {
 		eventKey: `logbook:${updated.id}:submitted`,
 		referenceType: 'logbook_entry',
 		referenceId: updated.id,
+		...recipients.context,
 		userIds: recipients.mentorIds,
 		facilityIds: recipients.facilityIds,
 	});
@@ -393,6 +412,7 @@ async function approveLogbook(id, actor) {
 		eventKey: `logbook:${updated.id}:approved`,
 		referenceType: 'logbook_entry',
 		referenceId: updated.id,
+		...recipients.context,
 		userIds: [updated.mentee_id],
 		facilityIds: recipients.facilityIds,
 	});
@@ -450,6 +470,7 @@ async function requestRevision(id, payload, actor) {
 		eventKey: `logbook:${updated.id}:revision_requested`,
 		referenceType: 'logbook_entry',
 		referenceId: updated.id,
+		...recipients.context,
 		userIds: [updated.mentee_id],
 		facilityIds: recipients.facilityIds,
 	});

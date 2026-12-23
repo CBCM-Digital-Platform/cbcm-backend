@@ -1,5 +1,5 @@
 // src/services/cycles.service.js
-const { Facility, ThematicArea, sequelize } = require('../models');
+const { Facility, ThematicArea, Assignment, Assessment, Exam, sequelize } = require('../models');
 const AppError = require('../errors/app-error');
 const CycleStatus = require('../enums/cycle-status.enum');
 const { canAccessFacility } = require('../constants/roles.constants');
@@ -127,9 +127,39 @@ async function updateCycleStatus(id, nextStatus, actorId) {
 		eventKey: `cycle:${id}:status:${result.status}`,
 		referenceType: 'mentorship_cycle',
 		referenceId: id,
+		cycleId: id,
 		facilityIds: facilities.map((facility) => facility.facility_id),
 	});
 	return result;
+}
+
+async function deleteCycle(id, actorId) {
+	const cycle = await repository.findById(id);
+	if (!cycle) throw new AppError('Mentorship cycle was not found.', 404, 'CYCLE_NOT_FOUND');
+
+	// Cycles referenced by operational records must be cancelled, not deleted
+	const [assignmentCount, assessmentCount, examCount] = await Promise.all([
+		Assignment.count({ where: { cycle_id: id } }),
+		Assessment.count({ where: { cycle_id: id } }),
+		Exam.count({ where: { cycle_id: id } }),
+	]);
+	if (assignmentCount + assessmentCount + examCount > 0) {
+		throw new AppError('Cannot delete cycle: it has assignments, assessments, or exams. Cancel it via PATCH /status instead.', 409, 'CYCLE_IN_USE');
+	}
+
+	try {
+		await sequelize.transaction(async (transaction) => {
+			await repository.removeAllFacilityAssignments(id, transaction);
+			await repository.removeAllThematicAreaAssignments(id, transaction);
+			await repository.destroy(id, transaction);
+		});
+	} catch (error) {
+		if (error.name === 'SequelizeForeignKeyConstraintError') {
+			throw new AppError('Cannot delete cycle: it is referenced by other records. Cancel it via PATCH /status instead.', 409, 'CYCLE_IN_USE');
+		}
+		throw error;
+	}
+	return { id: Number(id), deleted: true };
 }
 
 async function requireCycle(id) {
@@ -233,6 +263,7 @@ module.exports = {
 	createCycle,
 	updateCycle,
 	updateCycleStatus,
+	deleteCycle,
 	listCycleFacilities,
 	assignFacility,
 	removeFacility,

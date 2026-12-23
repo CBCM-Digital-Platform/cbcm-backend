@@ -22,9 +22,11 @@ const retireHierarchicalResourcesMigration = require('../../src/database/migrati
 const resourceAssignmentLifecycleMigration = require('../../src/database/migrations/20261103000000-add-resource-assignment-lifecycle');
 const resourceAssignmentScopeMigration = require('../../src/database/migrations/20261113010000-add-resource-assignment-scope-snapshots');
 const resourceMaterialClassificationMigration = require('../../src/database/migrations/20261113000000-add-resource-learning-material-classification');
+const thematicAreaMaterialIndexMigration = require('../../src/database/migrations/20261211000000-add-thematic-area-material-unique-index');
 const learningRepository = require('../../src/repositories/learning.repository');
 const { generateAccessToken } = require('../../src/utils/token.util');
 const { inspectUploadedFile } = require('../../src/config/multer');
+const { resolveByteRange } = require('../../src/utils/http-range.util');
 
 describe('Resources CRUD API (Step 5)', () => {
 	let app;
@@ -127,6 +129,7 @@ describe('Resources CRUD API (Step 5)', () => {
 		storageMock = {
 			storeCalls: [],
 			removeCalls: [],
+			openCalls: [],
 			getStorageProvider: () => ({
 				name: 'mock',
 				store: async (opts) => {
@@ -138,7 +141,19 @@ describe('Resources CRUD API (Step 5)', () => {
 							: '.pdf';
 					return { storageKey: `mock-key${extension}`, sizeBytes: opts.body.length, mimeType: opts.mimeType };
 				},
-				open: async () => ({ storageKey: 'mock-key.pdf', sizeBytes: Buffer.byteLength('resource content'), stream: Readable.from('resource content') }),
+				open: async (storageKey, options = {}) => {
+					const body = Buffer.from('resource content');
+					const range = resolveByteRange(options.range, body.length);
+					const content = range ? body.subarray(range.start, range.end + 1) : body;
+					storageMock.openCalls.push({ storageKey, range });
+					return {
+						storageKey,
+						sizeBytes: content.length,
+						totalSizeBytes: body.length,
+						range,
+						stream: Readable.from(content),
+					};
+				},
 				remove: async (key) => {
 					storageMock.removeCalls.push(key);
 					return { storageKey: key, deleted: true };
@@ -153,6 +168,45 @@ describe('Resources CRUD API (Step 5)', () => {
 	});
 
 	describe('Database Migration & Rollback', () => {
+		it('should enforce one module-independent manual or guide while preserving module-linked history', async () => {
+			const isolatedSequelize = new Sequelize({ dialect: 'sqlite', storage: ':memory:', logging: false });
+			const qi = isolatedSequelize.getQueryInterface();
+
+			try {
+				await qi.createTable('resources', {
+					id: { type: DataTypes.INTEGER, primaryKey: true, autoIncrement: true },
+					thematic_area_id: DataTypes.INTEGER,
+					module_id: DataTypes.INTEGER,
+					category: DataTypes.STRING,
+				});
+				await qi.bulkInsert('resources', [
+					{ thematic_area_id: 7, module_id: 12, category: 'PARTICIPANT_MANUAL' },
+					{ thematic_area_id: 7, module_id: 14, category: 'PARTICIPANT_MANUAL' },
+				]);
+
+				await thematicAreaMaterialIndexMigration.up(qi);
+				const indexes = await qi.showIndex('resources');
+				assert.ok(indexes.some((index) => index.name === 'uq_resources_thematic_area_material'));
+				await qi.bulkInsert('resources', [
+					{ thematic_area_id: 7, module_id: null, category: 'PARTICIPANT_MANUAL' },
+				]);
+				await assert.rejects(qi.bulkInsert('resources', [
+					{ thematic_area_id: 7, module_id: null, category: 'PARTICIPANT_MANUAL' },
+				]));
+				await qi.bulkInsert('resources', [
+					{ thematic_area_id: 7, module_id: 15, category: 'PARTICIPANT_MANUAL' },
+					{ thematic_area_id: 7, module_id: null, category: 'FACILITATOR_GUIDE' },
+				]);
+				const [rows] = await isolatedSequelize.query('SELECT COUNT(*) AS total FROM resources');
+				assert.equal(Number(rows[0].total), 5);
+
+				await thematicAreaMaterialIndexMigration.down(qi);
+				assert.equal((await qi.showIndex('resources')).some((index) => index.name === 'uq_resources_thematic_area_material'), false);
+			} finally {
+				await isolatedSequelize.close();
+			}
+		});
+
 		it('should add module_id column and rollback cleanly in an isolated schema', async () => {
 			const isolatedSequelize = new Sequelize({ dialect: 'sqlite', storage: ':memory:', logging: false });
 			const qi = isolatedSequelize.getQueryInterface();
@@ -343,7 +397,6 @@ describe('Resources CRUD API (Step 5)', () => {
 				title: 'Malaria Treatment Protocol',
 				type: 'pdf',
 				thematic_area_id: 1,
-				module_id: 1,
 				file_id: 1,
 				category: 'PARTICIPANT_MANUAL',
 			}, admin);
@@ -352,12 +405,11 @@ describe('Resources CRUD API (Step 5)', () => {
 			assert.equal(resource.title, 'Malaria Treatment Protocol');
 			assert.equal(resource.type, 'pdf');
 			assert.equal(resource.thematicAreaId, 1);
-			assert.equal(resource.moduleId, 1);
+			assert.equal(resource.moduleId, null);
 			assert.equal(resource.fileId, 1);
 			assert.equal(resource.createdBy, 1);
 			assert.equal(resource.updatedBy, 1);
-			assert.ok(resource.module);
-			assert.equal(resource.module.title, 'Malaria Guidelines Module');
+			assert.equal(resource.module, null);
 			assert.ok(resource.file);
 			assert.equal(resource.file.mimeType, 'application/pdf');
 
@@ -371,15 +423,83 @@ describe('Resources CRUD API (Step 5)', () => {
 			await service.deleteResource(resource.id, admin);
 		});
 
-		it('should create each material category and enforce examination-stage rules', async () => {
+		it('supports external URL and uploaded-file VIDEO resources and validates updates', async () => {
+			const admin = { id: 1, role: Role.ADMIN };
+			const youtubeUrl = 'https://www.youtube.com/watch?v=dQw4w9WgXcQ';
+			const updatedUrl = 'https://youtu.be/dQw4w9WgXcQ';
+			const externalVideo = await service.createResource({
+				title: 'External VIDEO resource',
+				type: 'video',
+				thematic_area_id: 1,
+				module_id: 1,
+				url: youtubeUrl,
+				category: 'POWERPOINT_PRESENTATION',
+				is_required: false,
+			}, admin);
+			let uploadedVideo;
+			try {
+				assert.equal(externalVideo.url, youtubeUrl);
+				assert.equal(externalVideo.fileId, null);
+				assert.equal(externalVideo.file, null);
+
+				await assert.rejects(service.createResource({
+					title: 'VIDEO without content',
+					type: 'video',
+					thematic_area_id: 1,
+					module_id: 1,
+					category: 'POWERPOINT_PRESENTATION',
+					is_required: false,
+				}, admin), { statusCode: 400, code: 'VALIDATION_ERROR' });
+				await assert.rejects(service.createResource({
+					title: 'VIDEO with invalid URL',
+					type: 'video',
+					thematic_area_id: 1,
+					module_id: 1,
+					url: 'not a URL',
+					category: 'POWERPOINT_PRESENTATION',
+					is_required: false,
+				}, admin), { statusCode: 400, code: 'VALIDATION_ERROR' });
+
+				const updatedVideo = await service.updateResource(externalVideo.id, { url: updatedUrl }, admin);
+				assert.equal(updatedVideo.url, updatedUrl);
+				assert.equal(updatedVideo.fileId, null);
+				const unchangedUrl = await service.updateResource(externalVideo.id, { title: 'Updated external VIDEO' }, admin);
+				assert.equal(unchangedUrl.url, updatedUrl);
+				await assert.rejects(service.updateResource(externalVideo.id, { url: 'bad URL' }, admin), {
+					statusCode: 400,
+					code: 'VALIDATION_ERROR',
+				});
+				await assert.rejects(service.updateResource(externalVideo.id, { url: null }, admin), {
+					statusCode: 400,
+					code: 'VALIDATION_ERROR',
+				});
+
+				uploadedVideo = await service.createResource({
+					title: 'Uploaded VIDEO resource',
+					type: 'video',
+					thematic_area_id: 1,
+					module_id: 1,
+					file_id: 3,
+					category: 'POWERPOINT_PRESENTATION',
+					is_required: false,
+				}, admin);
+				assert.equal(uploadedVideo.fileId, 3);
+				assert.equal(uploadedVideo.file.mimeType, 'video/mp4');
+				const unchangedFile = await service.updateResource(uploadedVideo.id, { title: 'Updated uploaded VIDEO' }, admin);
+				assert.equal(unchangedFile.fileId, 3);
+			} finally {
+				if (uploadedVideo) await service.deleteResource(uploadedVideo.id, admin);
+				await service.deleteResource(externalVideo.id, admin);
+			}
+		});
+
+		it('supports the three Resource categories and rejects practical checklists and Answer Keys', async () => {
 			const admin = { id: 1, role: Role.ADMIN };
 			const created = [];
 			const cases = [
 				{ category: 'PARTICIPANT_MANUAL', type: 'pdf', file_id: 1, is_required: true },
-				{ category: 'POWERPOINT_PRESENTATION', type: 'presentation', file_id: 5, is_required: true },
+				{ category: 'POWERPOINT_PRESENTATION', type: 'presentation', file_id: 5, is_required: true, module_id: 1 },
 				{ category: 'FACILITATOR_GUIDE', type: 'pdf', file_id: 1 },
-				{ category: 'EXAMINATION', type: 'pdf', file_id: 1, examination_stage: 'PRETEST', is_required: true },
-				{ category: 'ANSWER_KEY', type: 'pdf', file_id: 1 },
 			];
 
 			try {
@@ -387,54 +507,28 @@ describe('Resources CRUD API (Step 5)', () => {
 					const resource = await service.createResource({
 						title: item.category,
 						thematic_area_id: 1,
-						module_id: 1,
 						...item,
 					}, admin);
 					created.push(resource.id);
 					assert.equal(resource.category, item.category);
 					assert.equal(resource.isRequired, item.is_required ?? false);
-					if (item.examination_stage) {
-						assert.equal(resource.examinationStage, item.examination_stage);
-					}
 				}
-
-				const postTest = await service.createResource({
-					title: 'Post Test',
-					type: 'pdf',
-					thematic_area_id: 1,
-					module_id: 1,
-					file_id: 1,
-					category: 'EXAMINATION',
-					examination_stage: 'POST_TEST',
-				}, admin);
-				created.push(postTest.id);
-				assert.equal(postTest.examinationStage, 'POST_TEST');
-
 				await assert.rejects(service.createResource({
-					title: 'Missing Stage',
+					title: 'Practical Checklist',
 					type: 'pdf',
 					thematic_area_id: 1,
 					module_id: 1,
 					file_id: 1,
-					category: 'EXAMINATION',
+					category: 'PRACTICAL_ASSESSMENT',
 				}, admin), { statusCode: 400 });
-				await assert.rejects(service.createResource({
-					title: 'Invalid Stage',
-					type: 'pdf',
-					thematic_area_id: 1,
-					module_id: 1,
-					file_id: 1,
-					category: 'EXAMINATION',
-					examination_stage: 'FINAL',
-				}, admin), { statusCode: 400 });
+				await assert.rejects(service.createResource({ title: 'Answer Key', type: 'pdf', thematic_area_id: 1, module_id: 1, file_id: 1, category: 'ANSWER_KEY' }, admin), { code: 'VALIDATION_ERROR' });
 				await assert.rejects(service.createResource({
 					title: 'Non-examination Stage',
 					type: 'pdf',
 					thematic_area_id: 1,
-					module_id: 1,
 					file_id: 1,
 					category: 'PARTICIPANT_MANUAL',
-					examination_stage: 'PRETEST',
+					exam_stage: 'PRE_TEST',
 				}, admin), { statusCode: 400 });
 				await assert.rejects(service.createResource({
 					title: 'Invalid Category',
@@ -444,6 +538,9 @@ describe('Resources CRUD API (Step 5)', () => {
 					file_id: 1,
 					category: 'OTHER',
 				}, admin), { statusCode: 400 });
+				await assert.rejects(service.createResource({
+					title: 'Removed category', type: 'pdf', thematic_area_id: 1, module_id: 1, file_id: 1, category: 'EXAMINATION',
+				}, admin), { code: 'VALIDATION_ERROR' });
 				await assert.rejects(service.createResource({
 					title: 'Missing Category',
 					type: 'pdf',
@@ -458,15 +555,6 @@ describe('Resources CRUD API (Step 5)', () => {
 					module_id: 1,
 					file_id: 1,
 					category: null,
-				}, admin), { statusCode: 400 });
-				await assert.rejects(service.createResource({
-					title: 'Required Answer Key',
-					type: 'pdf',
-					thematic_area_id: 1,
-					module_id: 1,
-					file_id: 1,
-					category: 'ANSWER_KEY',
-					is_required: true,
 				}, admin), { statusCode: 400 });
 				const multiFormatPowerPointCategory = await service.createResource({
 					title: 'PDF under PowerPoint Category',
@@ -484,22 +572,112 @@ describe('Resources CRUD API (Step 5)', () => {
 			}
 		});
 
-		it('should filter resource lists by category and examination stage', async () => {
+		it('uploads manuals and facilitator guides once per thematic area and replaces them in place', async () => {
 			const admin = { id: 1, role: Role.ADMIN };
-			const resource = await service.createResource({
-				title: 'Pretest Resource',
+			const uploadedIds = [];
+			const resourceIds = [];
+			try {
+				const manualUpload = await uploadsService.createUpload({
+					actor: admin,
+					context: 'resource',
+					upload: {
+						body: Buffer.from('%PDF participant manual'),
+						mimeType: 'application/pdf',
+						originalName: 'participant-manual.pdf',
+					},
+				});
+				uploadedIds.push(manualUpload.id);
+				const manual = await service.createResource({
+					title: 'Area 1 Participant Manual',
+					type: 'pdf',
+					thematic_area_id: 1,
+					file_id: manualUpload.id,
+					category: 'PARTICIPANT_MANUAL',
+				}, admin);
+				resourceIds.push(manual.id);
+				assert.equal(manual.moduleId, null);
+				assert.equal(manual.thematicAreaId, 1);
+				await assert.rejects(service.createResource({
+					title: 'Duplicate Area 1 Participant Manual',
+					type: 'pdf',
+					thematic_area_id: 1,
+					file_id: manualUpload.id,
+					category: 'PARTICIPANT_MANUAL',
+				}, admin), { statusCode: 409, code: 'THEMATIC_AREA_MATERIAL_EXISTS' });
+
+				const replacement = await service.updateResource(manual.id, {
+					title: 'Replaced Area 1 Participant Manual',
+					file_id: 2,
+					type: 'audio',
+				}, admin);
+				assert.equal(replacement.id, manual.id);
+				assert.equal(replacement.moduleId, null);
+				assert.equal(replacement.fileId, 2);
+
+				const guideUpload = await uploadsService.createUpload({
+					actor: admin,
+					context: 'resource',
+					upload: {
+						body: Buffer.from('%PDF facilitator guide'),
+						mimeType: 'application/pdf',
+						originalName: 'facilitator-guide.pdf',
+					},
+				});
+				uploadedIds.push(guideUpload.id);
+				const guide = await service.createResource({
+					title: 'Area 1 Facilitator Guide',
+					type: 'pdf',
+					thematic_area_id: 1,
+					file_id: guideUpload.id,
+					category: 'FACILITATOR_GUIDE',
+				}, admin);
+				resourceIds.push(guide.id);
+				assert.equal(guide.moduleId, null);
+				assert.equal(guide.isRequired, false);
+				await assert.rejects(service.createResource({
+					title: 'Duplicate Area 1 Facilitator Guide',
+					type: 'pdf',
+					thematic_area_id: 1,
+					file_id: guideUpload.id,
+					category: 'FACILITATOR_GUIDE',
+					is_required: false,
+				}, admin), { statusCode: 409, code: 'THEMATIC_AREA_MATERIAL_EXISTS' });
+			} finally {
+				for (const id of resourceIds) await service.deleteResource(id, admin);
+				for (const id of uploadedIds) await uploadsService.deleteUpload(id, admin);
+			}
+		});
+
+		it('allows a historical manual with assignment history to be promoted out of its module', async () => {
+			const admin = { id: 1, role: Role.ADMIN };
+			const manual = await service.createResource({
+				title: 'Historical participant manual',
 				type: 'pdf',
 				thematic_area_id: 1,
-				module_id: 1,
 				file_id: 1,
-				category: 'EXAMINATION',
-				examination_stage: 'PRETEST',
+				category: 'PARTICIPANT_MANUAL',
 			}, admin);
+			const legacyAssignment = await models.ResourceAssignment.create({
+				resource_id: manual.id,
+				mentor_id: 4,
+				mentee_id: 5,
+				facility_id: 1,
+				module_id: 1,
+				cycle_id: 1,
+				thematic_area_id: 1,
+				assignment_status: 'completed',
+				assigned_by: 4,
+				assigned_at: new Date(),
+			});
+
 			try {
-				const result = await service.listResources({ category: 'EXAMINATION', examination_stage: 'PRETEST' }, admin);
-				assert.ok(result.items.some((item) => item.id === resource.id));
+				await models.Resource.update({ module_id: 1 }, { where: { id: manual.id } });
+				const promoted = await service.updateResource(manual.id, { module_id: null }, admin);
+				assert.equal(promoted.moduleId, null);
+				assert.equal((await models.ResourceAssignment.findByPk(legacyAssignment.id)).module_id, 1);
 			} finally {
-				await service.deleteResource(resource.id, admin);
+				await legacyAssignment.destroy();
+				await service.deleteResource(manual.id, admin);
 			}
 		});
 
@@ -509,24 +687,16 @@ describe('Resources CRUD API (Step 5)', () => {
 				title: 'Classification Update',
 				type: 'pdf',
 				thematic_area_id: 1,
-				module_id: 1,
 				file_id: 1,
 				category: 'PARTICIPANT_MANUAL',
 			}, admin);
 			try {
-				await assert.rejects(service.updateResource(resource.id, {
-					category: 'EXAMINATION',
-				}, admin), { statusCode: 400 });
-				const examination = await service.updateResource(resource.id, {
-					category: 'EXAMINATION',
-					examination_stage: 'PRETEST',
-				}, admin);
-				assert.equal(examination.category, 'EXAMINATION');
-				assert.equal(examination.examinationStage, 'PRETEST');
+				await assert.rejects(service.updateResource(resource.id, { category: 'EXAMINATION' }, admin), { statusCode: 400 });
+				await assert.rejects(service.updateResource(resource.id, { category: 'ANSWER_KEY' }, admin), { code: 'VALIDATION_ERROR' });
 				const guide = await service.updateResource(resource.id, {
 					category: 'FACILITATOR_GUIDE',
+					is_required: false,
 				}, admin);
-				assert.equal(guide.examinationStage, null);
 				assert.equal(guide.isRequired, false);
 			} finally {
 				await service.deleteResource(resource.id, admin);
@@ -540,7 +710,6 @@ describe('Resources CRUD API (Step 5)', () => {
 					title: 'Test',
 					type: 'pdf',
 					thematic_area_id: 1,
-					module_id: 1,
 					file_id: 9999, // Non-existent file
 					category: 'PARTICIPANT_MANUAL',
 				}, admin),
@@ -548,18 +717,17 @@ describe('Resources CRUD API (Step 5)', () => {
 			);
 		});
 
-		it('should reject missing module', async () => {
+		it('should reject missing module for module-specific learning materials', async () => {
 			const admin = { id: 1, role: Role.ADMIN };
 			await assert.rejects(
 				service.createResource({
 					title: 'Test',
 					type: 'pdf',
 					thematic_area_id: 1,
-					module_id: 9999, // Non-existent module
 					file_id: 1,
-					category: 'PARTICIPANT_MANUAL',
+					category: 'POWERPOINT_PRESENTATION',
 				}, admin),
-				{ statusCode: 404 }
+				{ statusCode: 400, code: 'VALIDATION_ERROR' }
 			);
 		});
 
@@ -573,7 +741,7 @@ describe('Resources CRUD API (Step 5)', () => {
 					thematic_area_id: 2,
 					module_id: 1,
 					file_id: 1,
-					category: 'PARTICIPANT_MANUAL',
+					category: 'POWERPOINT_PRESENTATION',
 				}, admin),
 				{ statusCode: 400, code: 'MODULE_THEMATIC_AREA_MISMATCH' }
 			);
@@ -589,7 +757,7 @@ describe('Resources CRUD API (Step 5)', () => {
 					thematic_area_id: 1,
 					module_id: 1,
 					file_id: 1,
-					category: 'PARTICIPANT_MANUAL',
+					category: 'POWERPOINT_PRESENTATION',
 				}, admin),
 				{ statusCode: 400, code: 'MIME_TYPE_MISMATCH' }
 			);
@@ -605,7 +773,7 @@ describe('Resources CRUD API (Step 5)', () => {
 					thematic_area_id: 1,
 					module_id: 1,
 					file_id: 4,
-					category: 'PARTICIPANT_MANUAL',
+					category: 'POWERPOINT_PRESENTATION',
 				}, admin),
 				{ statusCode: 400, code: 'UNSUPPORTED_MEDIA_TYPE' }
 			);
@@ -621,7 +789,6 @@ describe('Resources CRUD API (Step 5)', () => {
 				title: 'Facility 1 Malaria PDF',
 				type: 'pdf',
 				thematic_area_id: 1,
-				module_id: 1,
 				file_id: 1,
 				category: 'PARTICIPANT_MANUAL',
 			}, admin);
@@ -630,7 +797,6 @@ describe('Resources CRUD API (Step 5)', () => {
 				title: 'Facility 2 HIV Video',
 				type: 'video',
 				thematic_area_id: 2,
-				module_id: 2,
 				file_id: 3,
 				category: 'PARTICIPANT_MANUAL',
 			}, admin);
@@ -713,7 +879,7 @@ describe('Resources CRUD API (Step 5)', () => {
 				thematic_area_id: 1,
 				module_id: 1,
 				file_id: 1,
-				category: 'PARTICIPANT_MANUAL',
+				category: 'POWERPOINT_PRESENTATION',
 			}, admin);
 
 			draftModuleResource = await service.createResource({
@@ -722,7 +888,7 @@ describe('Resources CRUD API (Step 5)', () => {
 				thematic_area_id: 1,
 				module_id: 3, // unpublishedModule
 				file_id: 1,
-				category: 'PARTICIPANT_MANUAL',
+				category: 'POWERPOINT_PRESENTATION',
 			}, admin);
 		});
 
@@ -730,6 +896,119 @@ describe('Resources CRUD API (Step 5)', () => {
 			const admin = { id: 1, role: Role.ADMIN };
 			if (authorizedResource) await service.deleteResource(authorizedResource.id, admin).catch(() => {});
 			if (draftModuleResource) await service.deleteResource(draftModuleResource.id, admin).catch(() => {});
+		});
+
+		it('serves full and partial content through both authorized resource routes', async () => {
+			const assignment = await models.ResourceAssignment.create({
+				resource_id: authorizedResource.id,
+				mentor_id: 4,
+				mentee_id: 5,
+				facility_id: 1,
+				module_id: 1,
+				cycle_id: 1,
+				thematic_area_id: 1,
+				assignment_status: 'active',
+				assigned_by: 4,
+				assigned_at: new Date(),
+			});
+			const adminToken = generateAccessToken(adminUser);
+			const menteeToken = generateAccessToken(menteeUser);
+			const otherMenteeToken = generateAccessToken(otherMenteeUser);
+			const generalPath = `/api/v1/resources/${authorizedResource.id}/content`;
+			const menteePath = `/api/v1/learning/my/resources/${authorizedResource.id}/content`;
+			try {
+				const full = await request(app)
+					.get(generalPath)
+					.set('Authorization', `Bearer ${adminToken}`);
+				assert.equal(full.status, 200);
+				assert.equal(full.headers['accept-ranges'], 'bytes');
+				assert.equal(full.headers['content-length'], '16');
+				assert.equal(full.headers['content-disposition'], 'inline');
+				assert.equal(full.body.toString(), 'resource content');
+
+				const bounded = await request(app)
+					.get(generalPath)
+					.set('Authorization', `Bearer ${adminToken}`)
+					.set('Range', 'bytes=0-7');
+				assert.equal(bounded.status, 206);
+				assert.equal(bounded.headers['content-range'], 'bytes 0-7/16');
+				assert.equal(bounded.headers['content-length'], '8');
+				assert.equal(bounded.headers['accept-ranges'], 'bytes');
+				assert.equal(bounded.body.toString(), 'resource');
+
+				const openEnded = await request(app)
+					.get(menteePath)
+					.set('Authorization', `Bearer ${menteeToken}`)
+					.set('Range', 'bytes=9-');
+				assert.equal(openEnded.status, 206);
+				assert.equal(openEnded.headers['content-range'], 'bytes 9-15/16');
+				assert.equal(openEnded.headers['content-length'], '7');
+				assert.equal(openEnded.body.toString(), 'content');
+
+				const suffix = await request(app)
+					.get(menteePath)
+					.set('Authorization', `Bearer ${menteeToken}`)
+					.set('Range', 'bytes=-7');
+				assert.equal(suffix.status, 206);
+				assert.equal(suffix.headers['content-range'], 'bytes 9-15/16');
+				assert.equal(suffix.body.toString(), 'content');
+
+				const throughLastByte = await request(app)
+					.get(generalPath)
+					.set('Authorization', `Bearer ${adminToken}`)
+					.set('Range', 'bytes=0-15');
+				assert.equal(throughLastByte.status, 206);
+				assert.equal(throughLastByte.headers['content-range'], 'bytes 0-15/16');
+				assert.equal(throughLastByte.headers['content-length'], '16');
+				assert.equal(throughLastByte.body.toString(), 'resource content');
+
+				const unsatisfiable = await request(app)
+					.get(generalPath)
+					.set('Authorization', `Bearer ${adminToken}`)
+					.set('Range', 'bytes=16-');
+				assert.equal(unsatisfiable.status, 416);
+				assert.equal(unsatisfiable.headers['content-range'], 'bytes */16');
+				assert.equal(unsatisfiable.headers['accept-ranges'], 'bytes');
+
+				const malformed = await request(app)
+					.get(generalPath)
+					.set('Authorization', `Bearer ${adminToken}`)
+					.set('Range', 'bytes=invalid');
+				assert.equal(malformed.status, 400);
+				assert.equal(malformed.body.error.code, 'RANGE_INVALID');
+
+				const multiple = await request(app)
+					.get(generalPath)
+					.set('Authorization', `Bearer ${adminToken}`)
+					.set('Range', 'bytes=0-1,4-5');
+				assert.equal(multiple.status, 400);
+				assert.equal(multiple.body.error.code, 'MULTIPLE_RANGES_UNSUPPORTED');
+
+				const openCallsBeforeDeniedRequests = storageMock.openCalls.length;
+				const unauthorized = await request(app)
+					.get(generalPath)
+					.set('Authorization', `Bearer ${otherMenteeToken}`)
+					.set('Range', 'bytes=0-7');
+				assert.equal(unauthorized.status, 403);
+				assert.equal(storageMock.openCalls.length, openCallsBeforeDeniedRequests);
+
+				const wrongRouteRole = await request(app)
+					.get(menteePath)
+					.set('Authorization', `Bearer ${adminToken}`)
+					.set('Range', 'bytes=0-7');
+				assert.equal(wrongRouteRole.status, 403);
+				assert.equal(storageMock.openCalls.length, openCallsBeforeDeniedRequests);
+
+				await assignment.update({ assignment_status: 'revoked', revoked_at: new Date(), revoked_by: 4 });
+				const revoked = await request(app)
+					.get(menteePath)
+					.set('Authorization', `Bearer ${menteeToken}`)
+					.set('Range', 'bytes=0-7');
+				assert.equal(revoked.status, 403);
+				assert.equal(storageMock.openCalls.length, openCallsBeforeDeniedRequests);
+			} finally {
+				await assignment.destroy();
+			}
 		});
 
 		it('should reject mentor and mentee from creating, updating, or deleting resources', async () => {
@@ -802,6 +1081,78 @@ describe('Resources CRUD API (Step 5)', () => {
 
 			const res = await service.getResource(authorizedResource.id, mentor);
 			assert.equal(res.id, authorizedResource.id);
+		});
+
+		it('serves thematic-area manuals to assigned mentees and restricts guides to assigned mentors', async () => {
+			const admin = { id: 1, role: Role.ADMIN };
+			const mentor = await models.User.create({
+				email: 'thematic-material-access-mentor@cbcm.org',
+				role: Role.MENTOR,
+				status: 'active',
+				facility_id: 1,
+				password_hash: 'hash',
+				must_change_password: false,
+			});
+			const unassignedMentor = await models.User.create({
+				email: 'thematic-material-unassigned-mentor@cbcm.org',
+				role: Role.MENTOR,
+				status: 'active',
+				facility_id: 1,
+				password_hash: 'hash',
+				must_change_password: false,
+			});
+			const assignment = await models.Assignment.create({
+				mentor_id: mentor.id,
+				mentee_id: 5,
+				facility_id: 1,
+				cycle_id: 1,
+				thematic_area_id: 1,
+				status: 'active',
+			});
+			const manual = await service.createResource({
+				title: 'Area 1 Participant Manual',
+				type: 'pdf',
+				thematic_area_id: 1,
+				file_id: 1,
+				category: 'PARTICIPANT_MANUAL',
+			}, admin);
+			const guide = await service.createResource({
+				title: 'Area 1 Facilitator Guide',
+				type: 'pdf',
+				thematic_area_id: 1,
+				file_id: 1,
+				category: 'FACILITATOR_GUIDE',
+			}, admin);
+
+			try {
+				const mentee = { id: 5, role: Role.MENTEE, facility_id: 1 };
+				const assignedMentor = { id: mentor.id, role: Role.MENTOR, facility_id: 1 };
+				assert.equal((await service.getResource(manual.id, mentee)).id, manual.id);
+				const menteeList = await service.listResources({
+					thematic_area_id: 1,
+					category: 'PARTICIPANT_MANUAL',
+				}, mentee);
+				assert.ok(menteeList.items.some((resource) => resource.id === manual.id));
+				await assert.rejects(service.getResource(guide.id, mentee), { statusCode: 403 });
+				await assert.rejects(service.getResource(manual.id, { id: 6, role: Role.MENTEE }), { statusCode: 403 });
+				assert.equal((await service.getResource(guide.id, assignedMentor)).id, guide.id);
+				const mentorList = await service.listResources({
+					thematic_area_id: 1,
+					category: 'FACILITATOR_GUIDE',
+				}, assignedMentor);
+				assert.ok(mentorList.items.some((resource) => resource.id === guide.id));
+				await assert.rejects(service.getResource(guide.id, {
+					id: unassignedMentor.id,
+					role: Role.MENTOR,
+					facility_id: 1,
+				}), { statusCode: 403 });
+			} finally {
+				await service.deleteResource(manual.id, admin);
+				await service.deleteResource(guide.id, admin);
+				await assignment.destroy();
+				await mentor.destroy();
+				await unassignedMentor.destroy();
+			}
 		});
 
 		it('should upload, associate, and serve both PowerPoint formats to authorized mentors', async () => {
@@ -1013,88 +1364,8 @@ describe('Resources CRUD API (Step 5)', () => {
 			}
 		});
 
-		it('should allow mentor with active thematic-area assignment to access answer-key Resources without manual permission', async () => {
-			const mentor = await models.User.create({
-				email: 'answer-key-mentor@cbcm.org',
-				role: Role.MENTOR,
-				status: 'active',
-				facility_id: 1,
-				password_hash: 'hash',
-				must_change_password: false,
-			});
-			const assignment = await models.Assignment.create({
-				mentor_id: mentor.id,
-				mentee_id: 5,
-				facility_id: 1,
-				cycle_id: 1,
-				thematic_area_id: 1,
-				status: 'active',
-			});
-			const answerKey = await service.createResource({
-				title: 'Protected Answer Key',
-				type: 'pdf',
-				thematic_area_id: 1,
-				module_id: 1,
-				file_id: 1,
-				category: 'ANSWER_KEY',
-			}, { id: 1, role: Role.ADMIN });
-
-			try {
-				const actor = { id: mentor.id, role: Role.MENTOR };
-				assert.equal((await service.getResource(answerKey.id, actor)).id, answerKey.id);
-				assert.ok((await service.listResources({}, actor)).items.some((item) => item.id === answerKey.id));
-				const opened = await service.openResourceFile(answerKey.id, actor);
-				assert.equal(opened.mimeType, 'application/pdf');
-
-				await assignment.update({ status: 'inactive', unassigned_at: new Date() });
-				await assert.rejects(service.getResource(answerKey.id, actor), { statusCode: 403 });
-				await assert.rejects(service.openResourceFile(answerKey.id, actor), { statusCode: 403 });
-				const hiddenList = await service.listResources({}, actor);
-				assert.ok(!hiddenList.items.some((item) => item.id === answerKey.id));
-			} finally {
-				await service.deleteResource(answerKey.id, { id: 1, role: Role.ADMIN });
-				await assignment.destroy();
-				await mentor.destroy();
-			}
-		});
-
-		it('should deny mentees assigned to Facilitator Guide and Answer Key Resources', async () => {
-			const mentee = { id: 5, role: Role.MENTEE, facility_id: 1 };
-			const admin = { id: 1, role: Role.ADMIN };
-			const protectedResources = [];
-			const assignments = [];
-
-			try {
-				for (const category of ['FACILITATOR_GUIDE', 'ANSWER_KEY']) {
-					const resource = await service.createResource({
-						title: category,
-						type: 'pdf',
-						thematic_area_id: 1,
-						module_id: 1,
-						file_id: 1,
-						category,
-					}, admin);
-					protectedResources.push(resource);
-					assignments.push(await models.ResourceAssignment.create({
-						resource_id: resource.id,
-						mentor_id: 4,
-						mentee_id: mentee.id,
-						facility_id: 1,
-						assignment_status: 'active',
-						assigned_by: 4,
-						assigned_at: new Date(),
-					}));
-				}
-				for (const resource of protectedResources) {
-					await assert.rejects(service.getResource(resource.id, mentee), { statusCode: 403 });
-					await assert.rejects(service.openResourceFile(resource.id, mentee), { statusCode: 403 });
-				}
-				const listed = await service.listResources({}, mentee);
-				assert.ok(protectedResources.every((resource) => !listed.items.some((item) => item.id === resource.id)));
-			} finally {
-				for (const assignment of assignments) await assignment.destroy();
-				for (const resource of protectedResources) await service.deleteResource(resource.id, admin);
-			}
+		it('should not manage Answer Keys through Resource access', async () => {
+			await assert.rejects(service.listResources({ category: 'ANSWER_KEY' }, { id: 4, role: Role.MENTOR }), { code: 'VALIDATION_ERROR' });
 		});
 
 		it('should reject mentee when module is unpublished or unauthorized', async () => {
@@ -1160,6 +1431,13 @@ describe('Resources CRUD API (Step 5)', () => {
 
 		it('should grant participant manual access from thematic-area assignment', async () => {
 			const mentee = { id: 5, role: Role.MENTEE, facility_id: 1 };
+			const manual = await service.createResource({
+				title: 'Thematic-area participant manual',
+				type: 'pdf',
+				thematic_area_id: 1,
+				file_id: 1,
+				category: 'PARTICIPANT_MANUAL',
+			}, { id: 1, role: Role.ADMIN });
 			await models.LearningModuleProgress.create({
 				mentee_id: 5,
 				module_id: 1,
@@ -1171,7 +1449,9 @@ describe('Resources CRUD API (Step 5)', () => {
 				where: { resource_id: authorizedResource.id, mentee_id: 5 },
 			});
 
-			assert.equal((await service.getResource(authorizedResource.id, mentee)).id, authorizedResource.id);
+			assert.equal((await service.getResource(manual.id, mentee)).id, manual.id);
+			await assert.rejects(service.getResource(manual.id, { id: 6, role: Role.MENTEE }), { statusCode: 403 });
+			await service.deleteResource(manual.id, { id: 1, role: Role.ADMIN });
 		});
 
 		it('should reject content access when an individual resource assignment is revoked', async () => {
@@ -1182,6 +1462,9 @@ describe('Resources CRUD API (Step 5)', () => {
 				mentor_id: 4,
 				mentee_id: 5,
 				facility_id: 1,
+				module_id: 1,
+				cycle_id: 1,
+				thematic_area_id: 1,
 				assignment_status: 'revoked',
 				assigned_by: 4,
 				assigned_at: new Date(),
@@ -1189,7 +1472,7 @@ describe('Resources CRUD API (Step 5)', () => {
 				revoked_by: 4,
 			});
 
-			assert.equal((await service.getResource(authorizedResource.id, mentee)).id, authorizedResource.id);
+			await assert.rejects(service.getResource(authorizedResource.id, mentee), { statusCode: 403 });
 			const history = await models.ResourceAssignment.findOne({
 				where: { resource_id: authorizedResource.id, mentee_id: 5, assignment_status: 'revoked' },
 			});
@@ -1209,6 +1492,9 @@ describe('Resources CRUD API (Step 5)', () => {
 				mentor_id: 4,
 				mentee_id: 5,
 				facility_id: 1,
+				module_id: 1,
+				cycle_id: 1,
+				thematic_area_id: 1,
 				assignment_status: 'completed',
 				assigned_by: 4,
 				assigned_at: olderAssignedAt,
@@ -1219,6 +1505,9 @@ describe('Resources CRUD API (Step 5)', () => {
 				mentor_id: 4,
 				mentee_id: 5,
 				facility_id: 1,
+				module_id: 1,
+				cycle_id: 1,
+				thematic_area_id: 1,
 				assignment_status: 'revoked',
 				assigned_by: 4,
 				assigned_at: new Date(),
@@ -1226,8 +1515,8 @@ describe('Resources CRUD API (Step 5)', () => {
 				revoked_by: 4,
 			});
 
-			assert.equal((await service.getResource(authorizedResource.id, mentee)).id, authorizedResource.id);
-			await assert.rejects(service.completeMyResourceAssignment(authorizedResource.id, mentee), { statusCode: 404 });
+			await assert.rejects(service.getResource(authorizedResource.id, mentee), { statusCode: 403 });
+			await assert.rejects(service.completeMyResourceAssignment(authorizedResource.id, 1, mentee), { statusCode: 404 });
 		});
 
 		it('should preserve and retain access to a legacy completed assignment until it is revoked', async () => {
@@ -1241,22 +1530,24 @@ describe('Resources CRUD API (Step 5)', () => {
 				mentor_id: 4,
 				mentee_id: 5,
 				facility_id: 1,
+				module_id: 1,
+				cycle_id: 1,
+				thematic_area_id: 1,
 				assignment_status: 'completed',
 				assigned_by: 4,
 				assigned_at: historicalCompletedAt,
-				completed_at: historicalCompletedAt,
 			});
 
 			assert.equal((await service.getResource(authorizedResource.id, mentee)).id, authorizedResource.id);
-			const repeatedCompletion = await service.completeMyResourceAssignment(authorizedResource.id, mentee);
+			const repeatedCompletion = await service.completeMyResourceAssignment(authorizedResource.id, 1, mentee);
 			assert.equal(repeatedCompletion.status, 'completed');
-			assert.equal(new Date(repeatedCompletion.completedAt).getTime(), historicalCompletedAt.getTime());
+			assert.ok(repeatedCompletion.completedAt);
 			assert.equal((await models.ResourceAssignment.findByPk(legacy.id)).assignment_status, 'completed');
 
 			const revoked = await service.revokeResourceAssignmentById(legacy.id, { id: 4, role: Role.MENTOR });
 			assert.equal(revoked.status, 'revoked');
-			assert.equal(new Date(revoked.completedAt).getTime(), historicalCompletedAt.getTime());
-			assert.equal((await service.getResource(authorizedResource.id, mentee)).id, authorizedResource.id);
+			assert.equal(new Date(revoked.completedAt).getTime(), new Date(repeatedCompletion.completedAt).getTime());
+			await assert.rejects(service.getResource(authorizedResource.id, mentee), { statusCode: 403 });
 			await models.ResourceAssignment.destroy({ where: { id: legacy.id } });
 		});
 
@@ -1329,7 +1620,7 @@ describe('Resources CRUD API (Step 5)', () => {
 			const denied = await request(app)
 				.get(`/api/v1/resources/${authorizedResource.id}/content`)
 				.set('Authorization', `Bearer ${menteeToken}`);
-			assert.equal(denied.status, 200);
+			assert.equal(denied.status, 403);
 
 			const otherMentor = await models.User.create({
 				email: 'other-mentor@cbcm.org',
@@ -1398,9 +1689,24 @@ describe('Resources CRUD API (Step 5)', () => {
 				status: 'active',
 				assigned_at: new Date(),
 			});
+			const thematicManual = await service.createResource({
+				title: 'Module completion external manual',
+				type: 'pdf',
+				thematic_area_id: 1,
+				file_id: 1,
+				category: 'PARTICIPANT_MANUAL',
+			}, { id: 1, role: Role.ADMIN });
+			const thematicGuide = await service.createResource({
+				title: 'Module completion external facilitator guide',
+				type: 'pdf',
+				thematic_area_id: 1,
+				file_id: 1,
+				category: 'FACILITATOR_GUIDE',
+			}, { id: 1, role: Role.ADMIN });
 
 			const mentorToken = generateAccessToken(mentorUser);
 			const menteeToken = generateAccessToken(menteeUser);
+			const adminToken = generateAccessToken(adminUser);
 			const assignmentPath = `/api/v1/learning/modules/1/resources/${authorizedResource.id}/assignments`;
 			const created = await request(app)
 				.post(assignmentPath)
@@ -1416,6 +1722,15 @@ describe('Resources CRUD API (Step 5)', () => {
 			assert.equal(savedAssignment.module_id, 1);
 			assert.equal(savedAssignment.cycle_id, 1);
 			assert.equal(savedAssignment.thematic_area_id, 1);
+			const assignedNotifications = await models.Notification.findAll({
+				where: {
+					type: 'resource_assigned',
+					reference_type: 'resource_assignment',
+					reference_id: savedAssignment.id,
+				},
+			});
+			assert.ok(assignedNotifications.some((entry) => entry.user_id === 4));
+			assert.ok(assignedNotifications.some((entry) => entry.user_id === 5));
 
 			await models.Assignment.create({
 				mentor_id: 4,
@@ -1455,7 +1770,7 @@ describe('Resources CRUD API (Step 5)', () => {
 				thematic_area_id: 2,
 				module_id: 2,
 				file_id: 3,
-				category: 'PARTICIPANT_MANUAL',
+				category: 'POWERPOINT_PRESENTATION',
 			}, { id: 1, role: Role.ADMIN });
 			const unauthorizedModule = await request(app)
 				.post(`/api/v1/learning/modules/2/resources/${otherModuleResource.id}/assignments`)
@@ -1481,24 +1796,88 @@ describe('Resources CRUD API (Step 5)', () => {
 			assert.equal(menteeList.status, 200);
 			assert.ok(menteeList.body.data.some((entry) => entry.resourceId === authorizedResource.id));
 
+			const youtubeUrl = 'https://www.youtube.com/watch?v=dQw4w9WgXcQ';
+			const urlVideoResource = await service.createResource({
+				title: 'Assigned YouTube VIDEO',
+				type: 'video',
+				thematic_area_id: 1,
+				module_id: 1,
+				url: youtubeUrl,
+				category: 'POWERPOINT_PRESENTATION',
+				is_required: false,
+			}, { id: 1, role: Role.ADMIN });
+			const urlVideoAssignment = await models.ResourceAssignment.create({
+				resource_id: urlVideoResource.id,
+				mentor_id: 4,
+				mentee_id: 5,
+				facility_id: 1,
+				module_id: 1,
+				cycle_id: 1,
+				thematic_area_id: 1,
+				assignment_status: 'active',
+				assigned_by: 4,
+				assigned_at: new Date(),
+			});
+			try {
+				const adminList = await request(app)
+					.get('/api/v1/resources')
+					.set('Authorization', `Bearer ${adminToken}`);
+				assert.equal(adminList.status, 200);
+				assert.equal(adminList.body.data.find((item) => item.id === urlVideoResource.id).url, youtubeUrl);
+
+				const authorizedMenteeList = await request(app)
+					.get('/api/v1/learning/my/resources')
+					.set('Authorization', `Bearer ${menteeToken}`);
+				const assignedUrlVideo = authorizedMenteeList.body.data.find((entry) => entry.resourceId === urlVideoResource.id);
+				assert.equal(assignedUrlVideo.resource.url, youtubeUrl);
+
+				const unauthorizedToken = generateAccessToken(otherMenteeUser);
+				const unauthorizedDetails = await request(app)
+					.get(`/api/v1/learning/my/resources/${urlVideoResource.id}`)
+					.set('Authorization', `Bearer ${unauthorizedToken}`);
+				assert.equal(unauthorizedDetails.status, 403);
+
+				const urlVideoCompletion = await request(app)
+					.post(`/api/v1/learning/my/resources/${urlVideoResource.id}/complete?cycle_id=1`)
+					.set('Authorization', `Bearer ${menteeToken}`);
+				assert.equal(urlVideoCompletion.status, 200);
+				assert.ok(urlVideoCompletion.body.data.completedAt);
+			} finally {
+				await urlVideoAssignment.destroy();
+				await service.deleteResource(urlVideoResource.id, { id: 1, role: Role.ADMIN });
+			}
+
 			const details = await request(app)
 				.get(`/api/v1/learning/my/resources/${authorizedResource.id}`)
 				.set('Authorization', [String.fromCharCode(66, 101, 97, 114, 101, 114), menteeToken].join(' '));
 			assert.equal(details.status, 200);
-			assert.equal(Object.prototype.hasOwnProperty.call(details.body.data, 'url'), false);
+			assert.equal(details.body.data.url, null);
 
 			const content = await request(app)
 				.get(`/api/v1/learning/my/resources/${authorizedResource.id}/content`)
 				.set('Authorization', [String.fromCharCode(66, 101, 97, 114, 101, 114), menteeToken].join(' '));
 			assert.equal(content.status, 200);
 			assert.equal(content.body.toString(), 'resource content');
+			assert.equal((await models.ResourceAssignment.findByPk(created.body.data.assignmentId)).completed_at, null);
+			const incompleteConfirmation = await request(app)
+				.post('/api/v1/learning/my/modules/1/confirm-completion?cycle_id=1')
+				.set('Authorization', [String.fromCharCode(66, 101, 97, 114, 101, 114), menteeToken].join(' '));
+			assert.equal(incompleteConfirmation.status, 409);
 
 			const completed = await request(app)
-				.post(`/api/v1/learning/my/resources/${authorizedResource.id}/complete`)
+				.post(`/api/v1/learning/my/resources/${authorizedResource.id}/complete?cycle_id=1`)
 				.set('Authorization', [String.fromCharCode(66, 101, 97, 114, 101, 114), menteeToken].join(' '));
 			assert.equal(completed.status, 200);
 			assert.equal(completed.body.data.status, 'active');
 			assert.ok(completed.body.data.completedAt);
+			const resourceCompletionNotifications = await models.Notification.findAll({
+				where: {
+					type: 'resource_completed',
+					reference_type: 'resource_assignment',
+					reference_id: created.body.data.assignmentId,
+				},
+			});
+			assert.deepEqual(resourceCompletionNotifications.map((entry) => entry.user_id).sort(), [4, 5]);
 			const refreshedProgress = await models.LearningModuleProgress.findOne({
 				where: { mentee_id: 5, module_id: 1, cycle_id: 1 },
 			});
@@ -1521,6 +1900,7 @@ describe('Resources CRUD API (Step 5)', () => {
 				.set(moduleProgressHeaders);
 			assert.equal(resourceProgressGet.status, 200);
 			assert.equal(resourceProgressGet.body.data.cycleId, 1);
+			assert.equal(resourceProgressGet.body.data.totalRequiredResources, 1);
 			assert.equal(resourceProgressGet.body.data.completionPercentage, 100);
 			const confirmation = await request(app)
 				.post('/api/v1/learning/my/modules/1/confirm-completion?cycleId=1')
@@ -1528,12 +1908,23 @@ describe('Resources CRUD API (Step 5)', () => {
 			assert.equal(confirmation.status, 200);
 			assert.equal(confirmation.body.data.cycleId, 1);
 			assert.equal(confirmation.body.data.status, 'completed');
+			const batchCompletionNotifications = await models.Notification.findAll({
+				where: {
+					type: 'batch_completed',
+					reference_type: 'learning_module',
+					reference_id: 1,
+				},
+			});
+			assert.deepEqual(batchCompletionNotifications.map((entry) => entry.user_id).sort(), [4, 5]);
 
 			const repeatedCompletion = await request(app)
-				.post(`/api/v1/learning/my/resources/${authorizedResource.id}/complete`)
+				.post(`/api/v1/learning/my/resources/${authorizedResource.id}/complete?cycle_id=1`)
 				.set('Authorization', [String.fromCharCode(66, 101, 97, 114, 101, 114), menteeToken].join(' '));
 			assert.equal(repeatedCompletion.status, 200);
 			assert.equal(repeatedCompletion.body.data.completedAt, completed.body.data.completedAt);
+			assert.equal((await models.Notification.count({
+				where: { type: 'resource_completed', reference_id: created.body.data.assignmentId },
+			})), 2);
 			assert.equal((await models.ResourceAssignment.findByPk(created.body.data.assignmentId)).assignment_status, 'active');
 			await assert.rejects(
 				service.deleteResource(authorizedResource.id, { id: 1, role: Role.ADMIN }),
@@ -1545,7 +1936,7 @@ describe('Resources CRUD API (Step 5)', () => {
 				thematic_area_id: 1,
 				module_id: 1,
 				file_id: 1,
-				category: 'PARTICIPANT_MANUAL',
+				category: 'POWERPOINT_PRESENTATION',
 			}, { id: 1, role: Role.ADMIN }), { statusCode: 409, code: 'RESOURCE_REQUIREMENTS_LOCKED' });
 			const listAfterCompletion = await request(app)
 				.get('/api/v1/learning/my/resources')
@@ -1581,7 +1972,7 @@ describe('Resources CRUD API (Step 5)', () => {
 			const deniedContent = await request(app)
 				.get(`/api/v1/learning/my/resources/${authorizedResource.id}/content`)
 				.set('Authorization', [String.fromCharCode(66, 101, 97, 114, 101, 114), menteeToken].join(' '));
-			assert.equal(deniedContent.status, 200);
+			assert.equal(deniedContent.status, 403);
 
 			const reassigned = await request(app)
 				.post(assignmentPath)
@@ -1661,7 +2052,185 @@ describe('Resources CRUD API (Step 5)', () => {
 				where: { resource_id: authorizedResource.id, mentee_id: 5 },
 			});
 			await models.Assignment.destroy({ where: { mentor_id: 4, mentee_id: 5 } });
+			await service.deleteResource(thematicManual.id, { id: 1, role: Role.ADMIN });
+			await service.deleteResource(thematicGuide.id, { id: 1, role: Role.ADMIN });
 			await service.deleteResource(otherModuleResource.id, { id: 1, role: Role.ADMIN });
+		});
+
+		it('completes a resource only for the explicitly selected active mentorship cycle', async () => {
+			let mentee;
+			let module;
+			let resource;
+			let inactiveCycle;
+			const cycleMappings = [];
+			const contextAssignments = [];
+			try {
+				mentee = await models.User.create({
+					email: 'cycle-scoped-completion@cbcm.org',
+					role: Role.MENTEE,
+					status: 'active',
+					facility_id: 1,
+					password_hash: 'hash',
+					must_change_password: false,
+				});
+				module = await models.LearningModule.create({
+					title: 'Cycle scoped completion module',
+					thematic_area_id: 1,
+					status: 'published',
+					is_published: true,
+					is_authorized: true,
+					created_by: 1,
+				});
+				resource = await models.Resource.create({
+					title: 'Cycle scoped required resource',
+					type: 'pdf',
+					thematic_area_id: 1,
+					module_id: module.id,
+					file_id: 1,
+					category: 'POWERPOINT_PRESENTATION',
+					is_required: true,
+				});
+				cycleMappings.push(
+					await models.CycleFacility.create({ cycle_id: 2, facility_id: 1 }),
+					await models.CycleThematicArea.create({ cycle_id: 2, thematic_area_id: 1 })
+				);
+				inactiveCycle = await models.MentorshipCycle.create({
+					name: 'Inactive completion cycle',
+					status: 'completed',
+				});
+				cycleMappings.push(
+					await models.CycleFacility.create({ cycle_id: inactiveCycle.id, facility_id: 1 }),
+					await models.CycleThematicArea.create({ cycle_id: inactiveCycle.id, thematic_area_id: 1 })
+				);
+				for (const cycleId of [1, 2, inactiveCycle.id]) {
+					contextAssignments.push(await models.Assignment.create({
+						mentor_id: 4,
+						mentee_id: mentee.id,
+						facility_id: 1,
+						cycle_id: cycleId,
+						thematic_area_id: 1,
+						status: 'active',
+						assigned_by: 1,
+						assigned_at: new Date(),
+					}));
+				}
+
+				const assignmentCycle1 = await models.ResourceAssignment.create({
+					resource_id: resource.id,
+					mentor_id: 4,
+					mentee_id: mentee.id,
+					facility_id: 1,
+					module_id: module.id,
+					cycle_id: 1,
+					thematic_area_id: 1,
+					assignment_status: 'active',
+					assigned_by: 4,
+					assigned_at: new Date(Date.now() - 10_000),
+				});
+				const menteeToken = generateAccessToken(mentee);
+				const headers = { Authorization: `Bearer ${menteeToken}` };
+				const completionUrl = `/api/v1/learning/my/resources/${resource.id}/complete`;
+
+				const missingCycle = await request(app).post(completionUrl).set(headers);
+				assert.equal(missingCycle.status, 400);
+				const invalidCycle = await request(app).post(`${completionUrl}?cycle_id=9999`).set(headers);
+				assert.equal(invalidCycle.status, 403);
+				const inactiveCycleResult = await request(app)
+					.post(`${completionUrl}?cycle_id=${inactiveCycle.id}`)
+					.set(headers);
+				assert.equal(inactiveCycleResult.status, 403);
+
+				const completedCycle1 = await request(app)
+					.post(`${completionUrl}?cycle_id=1`)
+					.set(headers)
+					.send({ mentee_id: otherMenteeUser.id });
+				assert.equal(completedCycle1.status, 200);
+				assert.equal(completedCycle1.body.data.id, assignmentCycle1.id);
+				assert.equal(completedCycle1.body.data.cycleId, 1);
+				const cycle1CompletedAt = completedCycle1.body.data.completedAt;
+
+				await assignmentCycle1.update({ assignment_status: 'completed' });
+				let assignmentCycle2 = await models.ResourceAssignment.create({
+					resource_id: resource.id,
+					mentor_id: 4,
+					mentee_id: mentee.id,
+					facility_id: 1,
+					module_id: module.id,
+					cycle_id: 2,
+					thematic_area_id: 1,
+					assignment_status: 'active',
+					assigned_by: 4,
+					assigned_at: new Date(),
+				});
+				const otherMenteeAttempt = await request(app)
+					.post(`${completionUrl}?cycle_id=2`)
+					.set({ Authorization: `Bearer ${generateAccessToken(otherMenteeUser)}` });
+				assert.equal(otherMenteeAttempt.status, 403);
+
+				const repeatedCycle1 = await request(app)
+					.post(`${completionUrl}?cycle_id=1`)
+					.set(headers);
+				assert.equal(repeatedCycle1.status, 200);
+				assert.equal(repeatedCycle1.body.data.id, assignmentCycle1.id);
+				assert.equal(repeatedCycle1.body.data.completedAt, cycle1CompletedAt);
+				assert.equal((await assignmentCycle2.reload()).completed_at, null);
+				const cycle2BeforeCompletion = await require('../../src/services/learning-resource-progress.service').getProgress({
+					menteeId: mentee.id,
+					module,
+					cycleId: 2,
+					facilityId: 1,
+				});
+				assert.equal(cycle2BeforeCompletion.completionPercentage, 0);
+
+				const completedCycle2 = await request(app)
+					.post(`${completionUrl}?cycle_id=2`)
+					.set(headers);
+				assert.equal(completedCycle2.status, 200);
+				assert.equal(completedCycle2.body.data.id, assignmentCycle2.id);
+				assert.equal(completedCycle2.body.data.cycleId, 2);
+				assert.ok(completedCycle2.body.data.completedAt);
+				assert.equal((await assignmentCycle1.reload()).completed_at.toISOString(), cycle1CompletedAt);
+
+				await service.revokeResourceAssignmentById(assignmentCycle2.id, { id: 4, role: Role.MENTOR });
+				assignmentCycle2 = await models.ResourceAssignment.create({
+					resource_id: resource.id,
+					mentor_id: 4,
+					mentee_id: mentee.id,
+					facility_id: 1,
+					module_id: module.id,
+					cycle_id: 2,
+					thematic_area_id: 1,
+					assignment_status: 'active',
+					assigned_by: 4,
+					assigned_at: new Date(Date.now() + 1_000),
+				});
+				const reassignedCompletion = await request(app)
+					.post(`${completionUrl}?cycle_id=2`)
+					.set(headers);
+				assert.equal(reassignedCompletion.status, 200);
+				assert.equal(reassignedCompletion.body.data.id, assignmentCycle2.id);
+				assert.ok(reassignedCompletion.body.data.completedAt);
+				assert.equal((await assignmentCycle1.reload()).completed_at.toISOString(), cycle1CompletedAt);
+			} finally {
+				if (resource) {
+					await models.ResourceAssignment.destroy({ where: { resource_id: resource.id } });
+				}
+				if (mentee) {
+					await models.LearningModuleProgress.destroy({ where: { mentee_id: mentee.id } });
+					await models.Assignment.destroy({ where: { mentee_id: mentee.id } });
+				}
+				if (resource) await resource.destroy();
+				if (module) await module.destroy();
+				for (const assignment of contextAssignments) await assignment.destroy();
+				for (const mapping of cycleMappings) await mapping.destroy();
+				if (inactiveCycle) await inactiveCycle.destroy();
+				await models.Notification.destroy({
+					where: {
+						user_id: [4, mentee.id],
+					},
+				});
+				if (mentee) await mentee.destroy();
+			}
 		});
 
 		it.skip('legacy individual module-permission records are ignored; thematic-area assignment is the only mentor access rule', async () => {
@@ -1787,7 +2356,7 @@ describe('Resources CRUD API (Step 5)', () => {
 				thematic_area_id: 1,
 				module_id: 1,
 				file_id: 2,
-				category: 'PARTICIPANT_MANUAL',
+				category: 'POWERPOINT_PRESENTATION',
 				is_required: false,
 			}, admin);
 
@@ -1842,7 +2411,7 @@ describe('Resources CRUD API (Step 5)', () => {
 			assert.equal(res.id, legacyResource.id);
 			assert.equal(res.moduleId, null);
 			assert.equal(res.module, null);
-			assert.equal(Object.prototype.hasOwnProperty.call(res, 'url'), false);
+			assert.equal(res.url, 'https://legacy.example.org/docs/malaria-2020.pdf');
 		});
 
 		it('should allow facility admin to retrieve legacy resource within their facility thematic area scope', async () => {
@@ -1890,7 +2459,6 @@ describe('Resources CRUD API (Step 5)', () => {
 					title: 'HTTP Created Resource',
 					type: 'pdf',
 					thematic_area_id: 2,
-					module_id: 2,
 					file_id: 1,
 					category: 'PARTICIPANT_MANUAL',
 				});
@@ -1936,7 +2504,7 @@ describe('Resources CRUD API (Step 5)', () => {
 				.get('/api/v1/resources?page=1&limit=10')
 				.set('Authorization', `Bearer ${adminToken}`);
 
-			assert.equal(response.status, 200);
+			assert.equal(response.status, 200, JSON.stringify({ body: response.body, text: response.text }));
 			assert.equal(response.body.success, true);
 			assert.ok(Array.isArray(response.body.data));
 			assert.ok(response.body.meta);
@@ -1948,7 +2516,7 @@ describe('Resources CRUD API (Step 5)', () => {
 				.get(`/api/v1/resources/${testResourceId}`)
 				.set('Authorization', `Bearer ${adminToken}`);
 
-			assert.equal(response.status, 200);
+			assert.equal(response.status, 200, JSON.stringify({ body: response.body, text: response.text }));
 			assert.equal(response.body.success, true);
 			assert.equal(response.body.data.id, testResourceId);
 			assert.equal(response.body.data.storageKey, undefined);

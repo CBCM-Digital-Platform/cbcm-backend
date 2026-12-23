@@ -7,6 +7,8 @@ module.exports = (sequelize, DataTypes) => sequelize.define('Certificate', {
 	mentee_name_snapshot: { type: DataTypes.STRING },
 	status: { type: DataTypes.STRING },
 	pdf_url: { type: DataTypes.STRING },
+	pdf_storage_provider: { type: DataTypes.STRING },
+	pdf_resource_type: { type: DataTypes.STRING },
 	issued_by: { type: DataTypes.INTEGER },
 	issued_at: { type: DataTypes.DATE },
 	version: { type: DataTypes.INTEGER },

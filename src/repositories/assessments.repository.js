@@ -1,5 +1,6 @@
 // src/repositories/assessments.repository.js
-const { Assessment, AssessmentCriteriaScore, AssessmentChecklistItem, AssessmentEvidence, User, Facility, MentorshipCycle, ThematicArea } = require('../models');
+const { Op } = require('sequelize');
+const { Assessment, AssessmentCriteriaScore, AssessmentChecklistItem, AssessmentEvidence, AssessmentPracticalResult, AssessmentPracticalItemResult, User, Facility, MentorshipCycle, ThematicArea, LearningModule, PracticalChecklist, PracticalChecklistItem } = require('../models');
 
 async function findAll(options = {}) {
 	return Assessment.findAll(options);
@@ -15,6 +16,18 @@ async function findOne(where, options = {}) {
 
 async function findMany(where, options = {}) {
 	return Assessment.findAll({ where, ...options });
+}
+
+async function findEligibleForExamResult({ menteeId, cycleId, thematicAreaId }, options = {}) {
+	return Assessment.findAll({
+		where: {
+			mentee_id: menteeId,
+			cycle_id: cycleId,
+			thematic_area_id: thematicAreaId,
+			status: { [Op.in]: ['draft', 'in_review'] },
+		},
+		...options,
+	});
 }
 
 async function create(data, options = {}) {
@@ -46,8 +59,31 @@ async function findWithIncludes(id) {
 			{ model: MentorshipCycle, as: 'cycle', attributes: ['id', 'name', 'status', 'start_date', 'end_date'], required: false },
 			{ model: ThematicArea, as: 'thematicArea', attributes: ['id', 'code', 'name'], required: false },
 			{ model: AssessmentCriteriaScore, as: 'criteriaScores', required: false },
-			{ model: AssessmentChecklistItem, as: 'checklistItems', required: false },
+			{
+				model: AssessmentChecklistItem, as: 'checklistItems', required: false,
+				include: [{
+					model: PracticalChecklistItem, as: 'templateItem', required: false,
+					attributes: ['id', 'checklist_id'],
+					include: [{
+						model: PracticalChecklist, as: 'checklist', required: false,
+						attributes: ['id', 'module_id', 'procedure', 'title', 'version', 'thematic_area_id'],
+						include: [{
+							model: LearningModule, as: 'module', required: false,
+							attributes: ['id', 'title'],
+						}],
+					}],
+				}],
+			},
 			{ model: AssessmentEvidence, as: 'evidence', required: false },
+			{
+				model: AssessmentPracticalResult, as: 'practicalResults', required: false,
+				include: [
+					{ model: LearningModule, as: 'module', attributes: ['id', 'title'], required: false },
+					{ model: PracticalChecklist, as: 'practicalChecklist', attributes: ['id', 'procedure', 'title', 'version', 'module_id'], required: false },
+					{ model: User, as: 'evaluatedBy', attributes: ['id', 'full_name', 'email'], required: false },
+					{ model: AssessmentPracticalItemResult, as: 'itemResults', required: false },
+				],
+			},
 		],
 	});
 }
@@ -91,6 +127,7 @@ module.exports = {
 	findById,
 	findOne,
 	findMany,
+	findEligibleForExamResult,
 	create,
 	update,
 	destroy,

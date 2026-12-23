@@ -1,7 +1,9 @@
+
 // src/services/progress.service.js
 const { sequelize } = require('../models');
 const { Op } = require('sequelize');
 const AppError = require('../errors/app-error');
+const Role = require('../enums/role.enum');
 const { canAccessFacility, canAccessUser } = require('../constants/roles.constants');
 const repository = require('../repositories/progress.repository');
 
@@ -13,6 +15,24 @@ function toSnapshotResponse(snapshot) {
 	return Object.fromEntries(
 		['id', ...SNAPSHOT_FIELDS, 'recorded_at'].filter((field) => value[field] !== undefined).map((field) => [field, value[field]])
 	);
+}
+
+// FIX: Normalize repository results into an array.
+// Supports both normal arrays and Sequelize { count, rows } results.
+function getSnapshotRows(result) {
+	if (Array.isArray(result)) {
+		return result;
+	}
+
+	if (result && Array.isArray(result.rows)) {
+		return result.rows;
+	}
+
+	if (result && Array.isArray(result.data)) {
+		return result.data;
+	}
+
+	return [];
 }
 
 function buildPagination(page = 1, limit = 20) {
@@ -44,7 +64,7 @@ async function listSnapshots({ page = 1, limit = 20, menteeId, facilityId, cycle
 	});
 
 	return {
-		items: rows.map(toSnapshotResponse),
+		items: getSnapshotRows(rows).map(toSnapshotResponse),
 		total: count,
 		page: pagination.page,
 		limit: pagination.limit,
@@ -125,7 +145,9 @@ async function getMenteeSnapshots(menteeId, actor) {
 		}
 	}
 
-	const snapshots = await repository.findMenteeProgressHistory(menteeId);
+	const result = await repository.findMenteeProgressHistory(menteeId);
+	const snapshots = getSnapshotRows(result);
+
 	return snapshots.map(toSnapshotResponse);
 }
 
@@ -145,7 +167,9 @@ async function getProgressSummary({ facilityId, cycleId, thematicAreaId }, actor
 	if (cycleId) where.cycle_id = cycleId;
 	if (thematicAreaId) where.thematic_area_id = thematicAreaId;
 
-	const snapshots = await repository.findMany(where);
+	const result = await repository.findMany(where);
+	const snapshots = getSnapshotRows(result);
+
 	const totalSnapshots = snapshots.length;
 	const averageScore = totalSnapshots > 0 ? snapshots.reduce((sum, s) => sum + (s.score || 0), 0) / totalSnapshots : 0;
 
@@ -164,21 +188,29 @@ async function getProgressSummary({ facilityId, cycleId, thematicAreaId }, actor
 }
 
 async function getMenteeCompetencyBreakdown(menteeId, actor) {
-	const { User } = require('../models');
-	const mentee = await User.findByPk(menteeId);
-	if (!mentee) throw new AppError('Mentee was not found.', 404, 'MENTEE_NOT_FOUND');
-
-	// Enforce scope
-	if (actor) {
-		if (actor.role === 'mentee' && actor.id !== menteeId) {
-			throw new AppError('You can only view your own competency breakdown.', 403, 'FORBIDDEN');
-		}
-		if (actor.role === 'facility_admin' && !canAccessUser(actor, mentee)) {
-			throw new AppError('You can only view competency breakdown for mentees within your facility.', 403, 'FORBIDDEN');
-		}
+	const role = String(actor?.role || '').trim().toLowerCase();
+	if (![Role.MENTEE, Role.FACILITY_ADMIN].includes(role)) {
+		throw new AppError('Only mentees and Facility Admins can view competency breakdowns.', 403, 'FORBIDDEN');
 	}
 
-	const snapshots = await repository.findMenteeProgressHistory(menteeId);
+	const requestedMenteeId = Number(menteeId);
+	if (role === Role.MENTEE && Number(actor.id) !== requestedMenteeId) {
+		throw new AppError('You can only view your own competency breakdown.', 403, 'FORBIDDEN');
+	}
+
+	const { User } = require('../models');
+	const mentee = await User.findByPk(requestedMenteeId);
+	if (!mentee || String(mentee.role || '').trim().toLowerCase() !== Role.MENTEE) {
+		throw new AppError('Mentee was not found.', 404, 'MENTEE_NOT_FOUND');
+	}
+
+	if (role === Role.FACILITY_ADMIN && !canAccessUser(actor, mentee)) {
+		throw new AppError('Mentee was not found.', 404, 'MENTEE_NOT_FOUND');
+	}
+
+	const result = await repository.findMenteeProgressHistory(requestedMenteeId);
+	const snapshots = getSnapshotRows(result);
+
 	const latestByThematicArea = new Map();
 
 	snapshots.forEach((s) => {
@@ -196,7 +228,7 @@ async function getMenteeCompetencyBreakdown(menteeId, actor) {
 	}));
 
 	return {
-		mentee_id: menteeId,
+		mentee_id: requestedMenteeId,
 		latest_competencies: breakdown,
 	};
 }
@@ -261,7 +293,8 @@ async function getProgressTrends({ facilityId, cycleId, thematicAreaId, startDat
 		where.recorded_at = { ...where.recorded_at, [Op.lte]: new Date(endDate) };
 	}
 
-	const snapshots = await repository.findTrends(where);
+	const result = await repository.findTrends(where);
+	const snapshots = getSnapshotRows(result);
 
 	// Group by date and calculate averages
 	const trendsByDate = new Map();
@@ -319,7 +352,8 @@ async function getMenteeProgressTrends(menteeId, { startDate, endDate }, actor) 
 		where.recorded_at = { ...where.recorded_at, [Op.lte]: new Date(endDate) };
 	}
 
-	const snapshots = await repository.findTrends(where);
+	const result = await repository.findTrends(where);
+	const snapshots = getSnapshotRows(result);
 
 	// Group by thematic area and date
 	const trendsByThematicArea = new Map();

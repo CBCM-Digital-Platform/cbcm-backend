@@ -4,6 +4,7 @@ const toUpload = (record) => {
 		id: value.id,
 		ownerId: value.owner_id ?? value.ownerId ?? null,
 		context: value.context || 'resource',
+		storageProvider: value.storage_provider ?? value.storageProvider ?? null,
 		originalName: value.original_name ?? value.originalName ?? null,
 		mimeType: value.mime_type ?? value.mimeType ?? null,
 		sizeBytes: Number(value.size_bytes ?? value.sizeBytes ?? 0),

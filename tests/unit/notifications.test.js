@@ -8,6 +8,8 @@ const app = require('../../src/app');
 const models = require('../../src/models');
 const repository = require('../../src/repositories/notifications.repository');
 const service = require('../../src/services/notifications.service');
+const pushNotificationsService = require('../../src/services/push-notifications.service');
+const pushProvider = require('../../src/providers/push-notification.provider');
 
 const originals = [];
 const replace = (object, key, value) => {
@@ -72,6 +74,10 @@ test('notification list is scoped to the authenticated user and returns the stan
 		title: 'A notice',
 		body: 'Details',
 		isRead: false,
+		menteeId: null,
+		assignmentId: null,
+		thematicAreaId: null,
+		cycleId: null,
 		createdAt: records[0].created_at.toISOString(),
 	}]);
 });
@@ -182,6 +188,151 @@ test('event publishing creates one isolated record per resolved recipient', asyn
 
 	assert.deepEqual(created.map((notification) => notification.user_id), [3, 7, 8]);
 	assert.ok(created.every((notification) => notification.event_key === 'assignment:12:created'));
+});
+
+test('active-assignment event publishing scopes recipients and stores navigation metadata', async () => {
+	let assignmentQuery;
+	let created;
+	replace(models.Assignment, 'findAll', async (query) => {
+		assignmentQuery = query;
+		return [
+			{ mentor_id: 8, mentee_id: 7, facility_id: 5, cycle_id: 3, thematic_area_id: 2, status: 'active', unassigned_at: null },
+			{ mentor_id: 8, mentee_id: 7, facility_id: 5, cycle_id: 3, thematic_area_id: 2, status: 'assigned', unassigned_at: null },
+			{ mentor_id: 99, mentee_id: 7, facility_id: 99, cycle_id: 3, thematic_area_id: 2, status: 'active', unassigned_at: null },
+		].filter((assignment) => assignment.mentee_id === query.where.mentee_id
+			&& assignment.facility_id === query.where.facility_id
+			&& assignment.cycle_id === query.where.cycle_id
+			&& assignment.thematic_area_id === query.where.thematic_area_id
+			&& ['assigned', 'active'].includes(assignment.status)
+			&& assignment.unassigned_at === null);
+	});
+	replace(repository, 'createNotifications', async (notifications) => {
+		created = notifications;
+		return notifications;
+	});
+
+	await service.publishEventForActiveAssignment({
+		eventType: 'exam.pre_test_completed',
+		eventKey: 'exam-submission-result:56:completed',
+		referenceType: 'exam_submission_result',
+		referenceId: 56,
+		menteeId: 7,
+		facilityId: 5,
+		cycleId: 3,
+		thematicAreaId: 2,
+		title: 'PRE_TEST completed',
+		body: 'Your PRE_TEST result: 8 of 10 marks (80%).',
+	});
+
+	assert.deepEqual(assignmentQuery.where, {
+		mentee_id: 7,
+		facility_id: 5,
+		cycle_id: 3,
+		thematic_area_id: 2,
+		status: { [require('sequelize').Op.in]: ['assigned', 'active'] },
+		unassigned_at: null,
+	});
+	assert.deepEqual(created.map(({ user_id, type, reference_type, reference_id, event_key }) => ({
+		user_id, type, reference_type, reference_id, event_key,
+	})), [
+		{
+			user_id: 7,
+			type: 'pre_test_completed',
+			reference_type: 'exam_submission_result',
+			reference_id: 56,
+			event_key: 'exam-submission-result:56:completed',
+		},
+		{
+			user_id: 8,
+			type: 'pre_test_completed',
+			reference_type: 'exam_submission_result',
+			reference_id: 56,
+			event_key: 'exam-submission-result:56:completed',
+		},
+	]);
+});
+
+test('push data carries the notification reference contract', async () => {
+	let sent;
+	replace(models.UserDevice, 'findAll', async () => [{ user_id: 7, fcm_token: 'unit-test-device-token' }]);
+	replace(pushProvider, 'isConfigured', () => true);
+	replace(pushProvider, 'sendToDevices', async (payload) => {
+		sent = payload;
+		return { responses: [{ success: true }] };
+	});
+
+	await pushNotificationsService.sendNotifications([{
+		id: 12,
+		user_id: 7,
+		type: 'post_test_authorized',
+		title: 'POST_TEST Authorized',
+		body: 'You can start your assessment.',
+		reference_type: 'exam_post_test_access_grant',
+		reference_id: 44,
+		mentee_id: 7,
+		assignment_id: 21,
+		thematic_area_id: 2,
+		cycle_id: 3,
+	}]);
+	assert.deepEqual(sent.data, {
+		notificationId: '12',
+		type: 'post_test_authorized',
+		referenceType: 'exam_post_test_access_grant',
+		referenceId: '44',
+		menteeId: '7',
+		assignmentId: '21',
+		thematicAreaId: '2',
+		cycleId: '3',
+	});
+	assert.ok(Object.values(sent.data).every((value) => typeof value === 'string'));
+});
+
+test('notification context is persisted as validated IDs and missing context remains null', async () => {
+	let created;
+	replace(repository, 'createNotifications', async (notifications) => {
+		created = notifications;
+		return notifications;
+	});
+
+	await service.createNotification({
+		userId: 7,
+		type: 'session_scheduled',
+		title: 'Session scheduled',
+		referenceType: 'clinical_session',
+		referenceId: 5,
+		menteeId: '8',
+		assignmentId: 13,
+		thematicAreaId: null,
+	});
+
+	assert.equal(created[0].mentee_id, 8);
+	assert.equal(created[0].assignment_id, 13);
+	assert.equal(created[0].thematic_area_id, null);
+	assert.equal(created[0].cycle_id, null);
+	assert.equal(created[0].reference_type, 'clinical_session');
+	assert.equal(created[0].reference_id, 5);
+	await assert.rejects(
+		service.createNotification({ userId: 7, type: 'event', title: 'Title', menteeId: 0 }),
+		{ statusCode: 400, code: 'VALIDATION_ERROR' },
+	);
+});
+
+test('push dispatch failure does not fail notification creation', async () => {
+	replace(repository, 'createNotifications', async (notifications) => notifications);
+	replace(pushNotificationsService, 'sendNotifications', async () => {
+		throw new Error('simulated push failure');
+	});
+	replace(console, 'error', () => {});
+
+	const notification = await service.createNotification({
+		userId: 7,
+		type: 'resource_completed',
+		title: 'Resource completed',
+		body: 'Completed.',
+	});
+	await new Promise((resolve) => setImmediate(resolve));
+	assert.equal(notification.type, 'resource_completed');
+	assert.equal(notification.user_id, 7);
 });
 
 test('event publishing never resolves facility-scoped roles globally', async () => {

@@ -129,6 +129,16 @@ async function getThematicAreaById(thematicAreaId) {
 	});
 }
 
+async function findThematicAreaMaterial({ thematicAreaId, category, excludeId, transaction } = {}) {
+	const where = {
+		thematic_area_id: thematicAreaId,
+		module_id: null,
+		category,
+	};
+	if (excludeId != null) where.id = { [Op.ne]: excludeId };
+	return models.Resource.findOne({ where, transaction });
+}
+
 async function listActiveMentorThematicAreaIds(mentorId) {
 	if (!mentorId || !models.Assignment || !models.User) return [];
 	const mentor = await models.User.findByPk(mentorId, {
@@ -152,7 +162,111 @@ async function listActiveMentorThematicAreaIds(mentorId) {
 		.filter((value) => Number.isFinite(value) && value > 0))];
 }
 
-async function hasActiveMentorThematicAreaAssignment({ mentorId, thematicAreaId }) {
+async function listActiveMenteeThematicAreaIds(menteeId) {
+	if (!menteeId || !models.Assignment) return [];
+	const mentee = await models.User.findByPk(menteeId, {
+		attributes: ['id', 'role', 'status'],
+	});
+	if (!mentee || String(mentee.role || '').toLowerCase() !== 'mentee') return [];
+	if (mentee.status && String(mentee.status).toLowerCase() !== 'active') return [];
+
+	const assignments = await models.Assignment.findAll({
+		where: {
+			mentee_id: menteeId,
+			thematic_area_id: { [Op.ne]: null },
+			status: { [Op.in]: ['assigned', 'active'] },
+			unassigned_at: null,
+		},
+		attributes: ['thematic_area_id'],
+	});
+
+	return [...new Set(assignments
+		.map((entry) => Number(entry.thematic_area_id))
+		.filter((value) => Number.isFinite(value) && value > 0))];
+}
+
+// Returns the mentee's current learning scope (thematic areas and module
+// titles) for AI scope-awareness. This is informational only — it never
+// restricts retrieval; global published-material retrieval is enforced by
+// ai-access.service returning allowedThematicAreaIds=null for mentees.
+async function getMenteeLearningScope(menteeId) {
+	const empty = { thematicAreas: [], modules: [] };
+	if (!menteeId || !models.Assignment) return empty;
+	const mentee = await models.User.findByPk(menteeId, {
+		attributes: ['id', 'role', 'status'],
+	});
+	if (!mentee || String(mentee.role || '').toLowerCase() !== 'mentee') return empty;
+	if (mentee.status && String(mentee.status).toLowerCase() !== 'active') return empty;
+
+	const assignments = await models.Assignment.findAll({
+		where: {
+			mentee_id: menteeId,
+			thematic_area_id: { [Op.ne]: null },
+			status: { [Op.in]: ['assigned', 'active'] },
+			unassigned_at: null,
+		},
+		attributes: ['thematic_area_id'],
+	});
+	const areaIds = [...new Set(assignments
+		.map((entry) => Number(entry.thematic_area_id))
+		.filter((value) => Number.isFinite(value) && value > 0))];
+	const thematicAreas = areaIds.length && models.ThematicArea
+		? await models.ThematicArea.findAll({
+			where: { id: { [Op.in]: areaIds } },
+			attributes: ['id', 'name'],
+		})
+		: [];
+
+	const modules = new Map();
+	const addModule = (module) => {
+		if (module?.id && !modules.has(Number(module.id))) {
+			modules.set(Number(module.id), { id: Number(module.id), title: module.title || null });
+		}
+	};
+	if (models.LearningModuleProgress) {
+		const progress = await models.LearningModuleProgress.findAll({
+			where: { mentee_id: menteeId },
+			attributes: ['module_id'],
+			include: [{
+				model: models.LearningModule,
+				as: 'module',
+				attributes: ['id', 'title'],
+				required: true,
+			}],
+		});
+		for (const record of progress) addModule(record.module);
+	}
+	if (models.ResourceAssignment) {
+		const resourceAssignments = await models.ResourceAssignment.findAll({
+			where: {
+				mentee_id: menteeId,
+				assignment_status: { [Op.in]: ['active', 'completed'] },
+				revoked_at: null,
+			},
+			attributes: ['id'],
+			include: [{
+				model: models.Resource,
+				as: 'resource',
+				required: true,
+				attributes: ['id'],
+				include: [{
+					model: models.LearningModule,
+					as: 'module',
+					attributes: ['id', 'title'],
+					required: false,
+				}],
+			}],
+		});
+		for (const record of resourceAssignments) addModule(record.resource?.module);
+	}
+
+	return {
+		thematicAreas: thematicAreas.map((area) => ({ id: Number(area.id), name: area.name || null })),
+		modules: [...modules.values()],
+	};
+}
+
+async function hasActiveMentorThematicAreaAssignment({ mentorId, thematicAreaId, cycleId }) {
 	if (!mentorId || !thematicAreaId || !models.Assignment) return false;
 	const mentor = await models.User.findByPk(mentorId, {
 		attributes: ['id', 'role', 'status'],
@@ -160,13 +274,15 @@ async function hasActiveMentorThematicAreaAssignment({ mentorId, thematicAreaId 
 	if (!mentor || String(mentor.role || '').toLowerCase() !== 'mentor') return false;
 	if (mentor.status && String(mentor.status).toLowerCase() !== 'active') return false;
 
-	const assignment = await models.Assignment.findOne({
-		where: {
+	const where = {
 			mentor_id: mentorId,
 			thematic_area_id: Number(thematicAreaId),
 			status: { [Op.in]: ['assigned', 'active'] },
 			unassigned_at: null,
-		},
+		};
+	if (cycleId != null) where.cycle_id = Number(cycleId);
+	const assignment = await models.Assignment.findOne({
+		where,
 		attributes: ['id'],
 	});
 	return Boolean(assignment);
@@ -244,8 +360,11 @@ module.exports = {
 	getFileById,
 	getModuleById,
 	getThematicAreaById,
+	findThematicAreaMaterial,
 	listFacilityThematicAreaIds,
 	listActiveMentorThematicAreaIds,
+	listActiveMenteeThematicAreaIds,
+	getMenteeLearningScope,
 	hasActiveMentorThematicAreaAssignment,
 	hasActiveMenteeThematicAreaAssignment,
 	listActiveMentorMenteeAssignmentContexts,

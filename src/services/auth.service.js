@@ -6,11 +6,12 @@ const { hashPassword, comparePassword, hashToken, randomToken } = require('../ut
 const { generateAccessToken, generateRefreshTokenValue, getRefreshTokenExpiry, getPasswordResetTokenExpiry, getOtpExpiry } = require('../utils/token.util');
 const emailUtil = require('../utils/email.util');
 const env = require('../config/env');
-const { USER_ROLES, canAssignRole, canAccessUser } = require('../constants/roles.constants');
+const { USER_ROLES, RESTRICTED_ASSIGNABLE_ROLES, canAssignRole, canAccessUser, hasAnyRole } = require('../constants/roles.constants');
 const { logActivity } = require('../utils/activity-logger.util');
 const notificationService = require('./notifications.service');
 
 const USER_SYSTEM_ROLES = new Set(USER_ROLES);
+const THEMATIC_AREA_ROLES = new Set(['mentor', 'mentee']);
 const RESET_MESSAGE = 'If that email exists, a reset link will be sent.';
 const OTP_MESSAGE = 'If that email exists, an OTP will be sent.';
 const RECOVERY_RATE_LIMIT_MS = 60 * 1000;
@@ -387,30 +388,16 @@ async function updateUserProfile(userId, payload) {
   const user = await authRepository.findUserById(userId);
   if (!user) throw new AppError('User not found.', 404, 'USER_NOT_FOUND');
 
+  const allowedFields = ['full_name', 'phone'];
+  const restricted = Object.keys(payload || {}).filter((field) => !allowedFields.includes(field));
+  if (restricted.length) {
+    throw new AppError('Only your full name and phone number can be updated here. Other profile fields are managed by an administrator.', 403, 'FORBIDDEN');
+  }
+
   const updates = {};
-  const allowedFields = ['full_name', 'phone', 'highest_qualification', 'training_status', 'avatar_url'];
   for (const field of allowedFields) {
     if (Object.prototype.hasOwnProperty.call(payload, field)) {
       updates[field] = payload[field];
-    }
-  }
-
-  if (Object.prototype.hasOwnProperty.call(payload, 'thematic_area_id')) {
-    if (String(user.role || '').toLowerCase() !== 'mentor') {
-      throw new AppError('Only mentors can have a thematic area assigned.', 403, 'FORBIDDEN');
-    }
-    const value = payload.thematic_area_id;
-    if (value === null || value === '') {
-      updates.thematic_area_id = null;
-    } else {
-      const thematicAreaId = Number(value);
-      if (!Number.isInteger(thematicAreaId) || thematicAreaId < 1) {
-        throw new AppError('Thematic area id must be a positive integer.', 400, 'VALIDATION_ERROR');
-      }
-      if (!(await ThematicArea.findByPk(thematicAreaId))) {
-        throw new AppError('Thematic area was not found.', 404, 'THEMATIC_AREA_NOT_FOUND');
-      }
-      updates.thematic_area_id = thematicAreaId;
     }
   }
 
@@ -518,14 +505,25 @@ async function createUserByAdmin(payload) {
     throw new AppError('Facility was not found.', 404, 'FACILITY_NOT_FOUND');
   }
 
+  if (cleanedRole === 'facility_admin') {
+    const adminFacilityId = payload.facility_id != null ? Number(payload.facility_id) : null;
+    if (!adminFacilityId) {
+      throw new AppError('A facility administrator must be assigned to a facility.', 400, 'VALIDATION_ERROR');
+    }
+    const existingAdmin = await authRepository.findActiveFacilityAdmin({ facilityId: adminFacilityId });
+    if (existingAdmin) {
+      throw new AppError(`This facility already has an active facility administrator (${existingAdmin.full_name}). Only one facility administrator is allowed per facility.`, 409, 'FACILITY_ADMIN_EXISTS');
+    }
+  }
+
   let thematicAreaId = null;
   if (payload.thematic_area_id !== undefined && payload.thematic_area_id !== null) {
     thematicAreaId = Number(payload.thematic_area_id);
     if (!Number.isInteger(thematicAreaId) || thematicAreaId < 1) {
       throw new AppError('Thematic area id must be a positive integer.', 400, 'VALIDATION_ERROR');
     }
-    if (cleanedRole !== 'mentor') {
-      throw new AppError('A thematic area can only be assigned to mentors.', 422, 'THEMATIC_AREA_ROLE_RESTRICTED');
+    if (!THEMATIC_AREA_ROLES.has(cleanedRole)) {
+      throw new AppError('A thematic area can only be assigned to mentors and mentees.', 422, 'THEMATIC_AREA_ROLE_RESTRICTED');
     }
     if (!(await ThematicArea.findByPk(thematicAreaId))) {
       throw new AppError('Thematic area was not found.', 404, 'THEMATIC_AREA_NOT_FOUND');
@@ -568,9 +566,158 @@ async function createUserByAdmin(payload) {
 		eventKey: `user:${user.id}:account-created`,
 		referenceType: 'user',
 		referenceId: user.id,
+		menteeId: String(user.role).toLowerCase() === 'mentee' ? user.id : null,
 		userIds: [user.id],
 		facilityIds: [user.facility_id],
 	});
+
+  return sanitizeUser(await authRepository.findUserById(user.id));
+}
+
+const ADMIN_PROFILE_FIELDS = ['full_name', 'phone', 'highest_qualification', 'training_status', 'avatar_url'];
+
+function hasField(payload, field) {
+  return Object.prototype.hasOwnProperty.call(payload || {}, field);
+}
+
+function emptyToNull(value) {
+  return value === '' ? null : value;
+}
+
+// Administrator-driven profile update for provisioned accounts. System Admins
+// can manage any user; Facility Admins are limited to users in their own
+// facility and can never touch admin-level accounts or assign admin roles.
+async function updateUserByAdmin(userId, payload, actor) {
+  const user = await authRepository.findUserById(userId);
+  if (!user) throw new AppError('User not found.', 404, 'USER_NOT_FOUND');
+  if (actor && !canAccessUser(actor, user)) {
+    throw new AppError('You do not have permission to manage this user.', 403, 'FORBIDDEN');
+  }
+  if (actor && hasAnyRole(actor.role, ['facility_admin']) && hasAnyRole(user.role, RESTRICTED_ASSIGNABLE_ROLES)) {
+    throw new AppError('Facility administrators cannot manage administrator accounts.', 403, 'FORBIDDEN');
+  }
+
+  const updates = {};
+
+  for (const field of ADMIN_PROFILE_FIELDS) {
+    if (hasField(payload, field)) {
+      updates[field] = field === 'full_name' ? payload[field] : emptyToNull(payload[field]);
+    }
+  }
+
+  if (hasField(payload, 'email')) {
+    const email = String(payload.email || '').trim().toLowerCase();
+    if (email && email !== String(user.email || '').toLowerCase()) {
+      const existing = await authRepository.findUserByEmail(email);
+      if (existing && Number(existing.id) !== Number(user.id)) {
+        throw new AppError('An account already exists for this email.', 409, 'USER_EXISTS');
+      }
+      updates.email = email;
+    }
+  }
+
+  let effectiveRole = String(user.role || '').toLowerCase();
+  if (hasField(payload, 'role') && payload.role !== null && payload.role !== undefined) {
+    const newRole = String(payload.role).trim().toLowerCase();
+    if (!USER_SYSTEM_ROLES.has(newRole)) {
+      throw new AppError('Unsupported role selected for account update.', 422, 'INVALID_ROLE');
+    }
+    if (newRole !== effectiveRole) {
+      if (actor && Number(actor.id) === Number(user.id)) {
+        throw new AppError('Administrators cannot change their own role.', 409, 'SELF_ROLE_CHANGE_FORBIDDEN');
+      }
+      if (actor && !canAssignRole(actor.role, newRole)) {
+        throw new AppError('You do not have permission to assign this role.', 403, 'FORBIDDEN');
+      }
+      updates.role = newRole;
+      effectiveRole = newRole;
+    }
+  }
+
+  if (hasField(payload, 'facility_id')) {
+    const facilityId = payload.facility_id === null || payload.facility_id === '' ? null : Number(payload.facility_id);
+    if (facilityId !== null) {
+      if (!Number.isInteger(facilityId) || facilityId < 1) {
+        throw new AppError('Facility id must be a positive integer.', 400, 'VALIDATION_ERROR');
+      }
+      if (!(await Facility.findByPk(facilityId))) {
+        throw new AppError('Facility was not found.', 404, 'FACILITY_NOT_FOUND');
+      }
+      if (actor && hasAnyRole(actor.role, ['facility_admin']) && Number(actor.facility_id) !== facilityId) {
+        throw new AppError('Facility administrators can only assign users to their own facility.', 403, 'FORBIDDEN');
+      }
+    }
+    updates.facility_id = facilityId;
+  }
+
+  if (hasField(payload, 'thematic_area_id')) {
+    const value = payload.thematic_area_id;
+    if (value === null || value === '') {
+      updates.thematic_area_id = null;
+    } else {
+      const thematicAreaId = Number(value);
+      if (!Number.isInteger(thematicAreaId) || thematicAreaId < 1) {
+        throw new AppError('Thematic area id must be a positive integer.', 400, 'VALIDATION_ERROR');
+      }
+      if (!THEMATIC_AREA_ROLES.has(effectiveRole)) {
+        throw new AppError('A thematic area can only be assigned to mentors and mentees.', 422, 'THEMATIC_AREA_ROLE_RESTRICTED');
+      }
+      if (!(await ThematicArea.findByPk(thematicAreaId))) {
+        throw new AppError('Thematic area was not found.', 404, 'THEMATIC_AREA_NOT_FOUND');
+      }
+      updates.thematic_area_id = thematicAreaId;
+    }
+  } else if (updates.role && !THEMATIC_AREA_ROLES.has(effectiveRole) && user.thematic_area_id != null) {
+    // A role change away from mentor/mentee cannot leave a stale thematic area.
+    updates.thematic_area_id = null;
+  }
+
+  const nextFacilityId = hasField(payload, 'facility_id')
+    ? (payload.facility_id === null || payload.facility_id === '' ? null : Number(payload.facility_id))
+    : (user.facility_id ?? null);
+  const touchesFacilityAdminScope =
+    updates.role === 'facility_admin' ||
+    (String(user.role || '').toLowerCase() === 'facility_admin' && hasField(payload, 'facility_id'));
+
+  if (touchesFacilityAdminScope && effectiveRole === 'facility_admin') {
+    if (nextFacilityId == null) {
+      throw new AppError('A facility administrator must be assigned to a facility.', 400, 'VALIDATION_ERROR');
+    }
+    const existingAdmin = await authRepository.findActiveFacilityAdmin({ facilityId: nextFacilityId, excludeUserId: user.id });
+    if (existingAdmin) {
+      throw new AppError(`This facility already has an active facility administrator (${existingAdmin.full_name}). Only one facility administrator is allowed per facility.`, 409, 'FACILITY_ADMIN_EXISTS');
+    }
+  }
+
+  let passwordReset = false;
+  if (hasField(payload, 'password') && payload.password !== null && payload.password !== undefined) {
+    const password = payload.password;
+    if (typeof password !== 'string' || password.length < 8) {
+      throw new AppError('A temporary password of at least 8 characters is required.', 400, 'VALIDATION_ERROR');
+    }
+    updates.password_hash = await hashPassword(password);
+    updates.must_change_password = true;
+    updates.password_changed_at = new Date();
+    passwordReset = true;
+  }
+
+  if (!Object.keys(updates).length) {
+    return sanitizeUser(user);
+  }
+
+  updates.updated_by = actor?.id ?? null;
+  await user.update(updates);
+  if (passwordReset) {
+    await authRepository.revokeAllUserRefreshTokens(user.id);
+  }
+  await logActivity({
+    actorId: actor?.id ?? null,
+    action: 'user_updated',
+    entityType: 'user',
+    entityId: user.id,
+    facilityId: user.facility_id,
+    outcome: 'success',
+  });
 
   return sanitizeUser(await authRepository.findUserById(user.id));
 }
@@ -590,6 +737,14 @@ async function updateUserStatus(userId, status, updatedBy) {
   if (Number(updatedBy) === Number(userId) && status !== 'active') {
     throw new AppError('Administrators cannot disable their own account.', 409, 'SELF_DEACTIVATION_FORBIDDEN');
   }
+
+  if (status === 'active' && String(user.role || '').toLowerCase() === 'facility_admin' && user.facility_id != null) {
+    const existingAdmin = await authRepository.findActiveFacilityAdmin({ facilityId: user.facility_id, excludeUserId: user.id });
+    if (existingAdmin) {
+      throw new AppError(`This facility already has an active facility administrator (${existingAdmin.full_name}). Only one facility administrator is allowed per facility.`, 409, 'FACILITY_ADMIN_EXISTS');
+    }
+  }
+
   await user.update({
     status,
     updated_by: updatedBy || null,
@@ -602,6 +757,7 @@ async function updateUserStatus(userId, status, updatedBy) {
 		eventKey: `user:${user.id}:status:${status}`,
 		referenceType: 'user',
 		referenceId: user.id,
+		menteeId: String(user.role).toLowerCase() === 'mentee' ? user.id : null,
 		userIds: [user.id],
 		facilityIds: [user.facility_id],
 	});
@@ -626,6 +782,7 @@ module.exports = {
   listUsers,
   getUserByIdForAdmin,
   createUserByAdmin,
+  updateUserByAdmin,
   updateUserStatus,
   sanitizeUser,
   isUserEligible,

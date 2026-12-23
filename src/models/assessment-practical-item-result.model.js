@@ -1,0 +1,26 @@
+module.exports = (sequelize, DataTypes) => sequelize.define('AssessmentPracticalItemResult', {
+	id: { type: DataTypes.INTEGER, primaryKey: true, autoIncrement: true },
+	practical_result_id: { type: DataTypes.INTEGER, allowNull: false },
+	assessment_id: { type: DataTypes.INTEGER, allowNull: false },
+	module_id: { type: DataTypes.INTEGER, allowNull: true, defaultValue: null },
+	procedure: { type: DataTypes.STRING, allowNull: false },
+	practical_checklist_id: { type: DataTypes.INTEGER, allowNull: true, defaultValue: null },
+	practical_checklist_version: { type: DataTypes.INTEGER, allowNull: true, defaultValue: null },
+	checklist_item_id: { type: DataTypes.INTEGER, allowNull: false },
+	rating: {
+		type: DataTypes.STRING,
+		allowNull: true,
+		validate: { isIn: [[null, 'EXCELLENT', 'VERY_GOOD', 'GOOD', 'SATISFACTORY', 'POOR']] },
+	},
+	score: { type: DataTypes.INTEGER, allowNull: true, defaultValue: null },
+	status: {
+		type: DataTypes.STRING,
+		allowNull: false,
+		defaultValue: 'draft',
+		validate: { isIn: [['draft', 'submitted']] },
+	},
+	evaluated_by: { type: DataTypes.INTEGER, allowNull: true, defaultValue: null },
+	evaluated_at: { type: DataTypes.DATE, allowNull: true, defaultValue: null },
+	created_at: { type: DataTypes.DATE },
+	updated_at: { type: DataTypes.DATE },
+}, { tableName: 'assessment_practical_item_results', timestamps: true, createdAt: 'created_at', updatedAt: 'updated_at' });

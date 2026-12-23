@@ -4,7 +4,7 @@ info:
   version: 1.0.0
   description: CBCM authentication, user management, facilities, mentorship cycles, and cycle configuration APIs.
 servers:
-  - url: https://cbcm-backend-1.onrender.com
+  - url: https://cbcm-backend-tntq.onrender.com
     description: Production server
   - url: http://localhost:5000
     description: Local development server
@@ -603,7 +603,7 @@ components:
         thematic_area_id:
           type: integer
           nullable: true
-          description: Mentor's assigned thematic area ID (mentors only)
+          description: Assigned thematic area ID (mentors and mentees only)
           example: 3
         thematic_area:
           type: object
@@ -668,6 +668,7 @@ components:
     UpdateProfileRequest:
       type: object
       minProperties: 1
+      description: Users may only update their own full name and phone number. All other profile fields (email, avatar, qualifications, thematic area, facility, role) are managed by administrators via PATCH /api/v1/users/{id}.
       properties:
         full_name:
           type: string
@@ -677,22 +678,6 @@ components:
           type: string
           minLength: 7
           example: '+251911234567'
-        highest_qualification:
-          type: string
-          example: BSc Midwifery
-        training_status:
-          type: string
-          example: in_training
-        avatar_url:
-          type: string
-          format: uri
-          example: https://example.com/avatar.jpg
-        thematic_area_id:
-          type: integer
-          minimum: 1
-          nullable: true
-          description: Mentor only. Set or clear (null) the mentor's thematic area. Omitting the field leaves the existing value unchanged.
-          example: 3
       additionalProperties: false
     UserPreferences:
       type: object
@@ -795,7 +780,7 @@ components:
           type: integer
           minimum: 1
           nullable: true
-          description: Mentor only. ID of an existing thematic area.
+          description: Mentors and mentees only. ID of an existing thematic area.
           example: 3
         phone:
           type: string
@@ -806,10 +791,74 @@ components:
         training_status:
           type: string
           example: in_training
+        avatar_url:
+          type: string
+          format: uri
+          nullable: true
+          example: https://example.com/avatar.jpg
         must_change_password:
           type: boolean
           default: true
           example: true
+      additionalProperties: false
+    UpdateUserRequest:
+      type: object
+      description: >-
+        Administrator update for a provisioned user. All fields are optional;
+        only supplied fields are changed. Nullable fields accept null (or an
+        empty string for phone/qualification/status/avatar) to clear the value.
+        thematic_area_id applies to mentors and mentees only. Supplying password resets the
+        user's password, forces must_change_password, and revokes refresh tokens.
+      properties:
+        full_name:
+          type: string
+          minLength: 2
+          example: Jane Doe
+        email:
+          type: string
+          format: email
+          example: jane@example.com
+        password:
+          type: string
+          format: password
+          minLength: 8
+          description: Optional admin password reset.
+          example: TemporaryPass1!
+        role:
+          type: string
+          enum:
+            - admin
+            - facility_admin
+            - mentor
+            - mentee
+          example: mentor
+        facility_id:
+          type: integer
+          minimum: 1
+          nullable: true
+          example: 2
+        thematic_area_id:
+          type: integer
+          minimum: 1
+          nullable: true
+          description: Mentors and mentees only. ID of an existing thematic area; null clears it.
+          example: 3
+        phone:
+          type: string
+          nullable: true
+          example: '+251911234567'
+        highest_qualification:
+          type: string
+          nullable: true
+          example: BSc Midwifery
+        training_status:
+          type: string
+          nullable: true
+          example: in_training
+        avatar_url:
+          type: string
+          format: uri
+          nullable: true
       additionalProperties: false
     UpdateUserStatusRequest:
       type: object
@@ -1405,6 +1454,32 @@ components:
           example: https://example.org/avatar.png
     Notification:
       type: object
+      description: |
+        Notification contract and mobile destinations. `type` is the event constant.
+        `referenceType` and `referenceId` preserve the record reference currently written by the backend.
+        The context IDs are optional and are absent from FCM data when their stored value is null.
+
+        | Event | type | referenceType | referenceId identifies | Context IDs | Recipient |
+        | --- | --- | --- | --- | --- | --- |
+        | New message received | message_received | conversation | Conversation.id | menteeId when a direct mentor-mentee pair is known; assignmentId, thematicAreaId, and cycleId only for one matching assignment | Other conversation participants |
+        | Session scheduled | session_scheduled | clinical_session | ClinicalEncounter.id | menteeId, assignmentId, and cycleId; thematicAreaId when present on its assignment | Session participants, system admins, and facility admins in scope |
+        | Session updated | session_status_changed | clinical_session | ClinicalEncounter.id | menteeId, assignmentId, and cycleId; thematicAreaId when present on its assignment | Session participants, system admins, and facility admins in scope |
+        | Logbook submitted | logbook_submitted | logbook_entry | LogbookEntry.id | menteeId; assignmentId and cycleId when its encounter links to a matching assignment; thematicAreaId when available | Assigned mentors, system admins, and facility admins in scope |
+        | Logbook approved | logbook_approved | logbook_entry | LogbookEntry.id | menteeId; assignmentId and cycleId when its encounter links to a matching assignment; thematicAreaId when available | Mentee, system admins, and facility admins in scope |
+        | Logbook revision requested | logbook_revision_requested | logbook_entry | LogbookEntry.id | menteeId; assignmentId and cycleId when its encounter links to a matching assignment; thematicAreaId when available | Mentee, system admins, and facility admins in scope |
+        | Certificate issued | certificate_issued | certificate | Certificate.id | menteeId, cycleId, and thematicAreaId; assignmentId only when exactly one assigned mentorship assignment matches the certificate scope | Mentee, assigned mentors, system admins, and facility admins in scope |
+        | Assignment created | assignment_created | assignment | Assignment.id | menteeId, assignmentId, cycleId, and thematicAreaId when present | Mentor, mentee, system admins, and facility admins in scope |
+        | Assignment updated | assignment_updated | assignment | Assignment.id | menteeId, assignmentId, cycleId, and thematicAreaId when present | Mentor, mentee, system admins, and facility admins in scope |
+        | Assignment status changed | assignment_status_changed | assignment | Assignment.id | menteeId, assignmentId, cycleId, and thematicAreaId when present | Mentor, mentee, system admins, and facility admins in scope |
+
+        Other implemented notification types:
+        - resource_completed: referenceType resource_assignment; referenceId is ResourceAssignment.id; mentee and active assigned mentor; completed resource/details.
+        - batch_completed: referenceType learning_module; referenceId is LearningModule.id; mentee and active assigned mentor; completed module/batch details.
+        - pre_test_completed: referenceType exam_submission_result; referenceId is ExamSubmissionResult.id; mentee and active assigned mentor; PRE_TEST result screen.
+        - post_test_authorized: referenceType exam_post_test_access_grant; referenceId is ExamPostTestAccessGrant.id; mentee only; POST_TEST screen ready to start. This is an individual mentor grant, not Super Admin question-set authorization.
+        - post_test_completed: referenceType exam_submission_result; referenceId is ExamSubmissionResult.id; mentee and active assigned mentor; POST_TEST result screen.
+        - resource_assigned: referenceType resource_assignment; referenceId is ResourceAssignment.id; preserves the existing mentee, assigning mentor, admin, and facility-admin recipients; assigned resource/details.
+        - practical_result_submitted: referenceType assessment_practical_result; referenceId is AssessmentPracticalResult.id; mentee and active assigned mentor; practical result/details.
       required:
         - id
         - type
@@ -1417,7 +1492,7 @@ components:
           example: 12
         type:
           type: string
-          description: Current event types include message_received, learning_module_published, learning_module_assigned, and quiz_result_finalized.
+          description: 'Notification event constant. Values for the documented message, session, logbook, certificate, and assignment events are listed above.'
           example: message_received
         title:
           type: string
@@ -1437,8 +1512,28 @@ components:
         referenceId:
           type: integer
           nullable: true
-          description: ID of the related record, when applicable.
+          description: Primary key of the related record identified by referenceType, when applicable.
           example: 23
+        menteeId:
+          type: integer
+          nullable: true
+          description: Mentee user ID when it can be derived from the referenced record and its relationships.
+          example: 7
+        assignmentId:
+          type: integer
+          nullable: true
+          description: Mentor-mentee Assignment.id when the notification is scoped to one unambiguous assignment.
+          example: 12
+        thematicAreaId:
+          type: integer
+          nullable: true
+          description: ThematicArea.id when the related record or its assignment provides it.
+          example: 4
+        cycleId:
+          type: integer
+          nullable: true
+          description: MentorshipCycle.id when the related record or its assignment provides it.
+          example: 3
         createdAt:
           type: string
           format: date-time
@@ -1599,11 +1694,31 @@ components:
           type: string
           format: date-time
           nullable: true
+        mentee:
+          type: object
+          nullable: true
+          properties:
+            id:
+              type: integer
+            fullName:
+              type: string
+              nullable: true
+            email:
+              type: string
+              nullable: true
+        module:
+          allOf:
+            - $ref: '#/components/schemas/LearningModule'
+          nullable: true
         completedAt:
           type: string
           format: date-time
           nullable: true
         startedAt:
+          type: string
+          format: date-time
+          nullable: true
+        lastAccessedAt:
           type: string
           format: date-time
           nullable: true
@@ -1682,32 +1797,6 @@ components:
         startedAt: '2026-10-08T10:00:00.000Z'
         lastAccessedAt: '2026-10-11T08:30:00.000Z'
         completedAt: null
-    QuizOption:
-      type: object
-      required:
-        - id
-        - text
-      properties:
-        id:
-          type: integer
-          example: 11
-        text:
-          type: string
-          example: Wash hands before touching the patient.
-        isCorrect:
-          type: boolean
-          example: true
-        orderNumber:
-          type: integer
-          example: 1
-        createdAt:
-          type: string
-          format: date-time
-          nullable: true
-        updatedAt:
-          type: string
-          format: date-time
-          nullable: true
     LearningOptionWrite:
       type: object
       required:
@@ -1726,311 +1815,212 @@ components:
         orderNumber:
           type: integer
           example: 0
-    QuizQuestion:
+    ExamImportRequest:
       type: object
-      required:
-        - id
-        - prompt
+      required: [title, stage, thematic_area_id, cycle_id, file]
       properties:
-        id:
-          type: integer
-          example: 9
-        prompt:
+        title: { type: string, example: Family Planning Post-Test }
+        description: { type: string, nullable: true }
+        stage: { type: string, enum: [PRE_TEST, POST_TEST] }
+        thematic_area_id: { type: integer, example: 1 }
+        cycle_id: { type: integer, example: 1 }
+        version: { type: integer, default: 1 }
+        file:
           type: string
-          example: Which step is most important before examining a patient?
-        questionType:
-          type: string
-          example: single_choice
-        clinicalContext:
-          type: string
-          nullable: true
-          example: ANC consultation room
-        points:
-          type: number
-          example: 2
-        explanation:
-          type: string
-          nullable: true
-          example: Hand hygiene reduces transmission risk.
-        orderNumber:
-          type: integer
-          example: 1
-        options:
+          format: binary
+          description: UTF-8 CSV containing question, option_a, option_b, option_c, option_d, correct_answer, and marks columns.
+    ExamImportResponse:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, example: true }
+        data:
+          type: object
+          required: [id, title, stage, version, totalQuestions, totalMarks, isPublished, importSummary]
+          properties:
+            id: { type: integer, example: 12 }
+            title: { type: string, example: Family Planning Post-Test }
+            description: { type: string, nullable: true }
+            stage: { type: string, enum: [PRE_TEST, POST_TEST], example: POST_TEST }
+            thematicArea: { type: object, additionalProperties: true }
+            cycle: { type: object, additionalProperties: true }
+            version: { type: integer, example: 1 }
+            totalQuestions: { type: integer, example: 20 }
+            totalMarks: { type: number, example: 20 }
+            isPublished: { type: boolean, example: false }
+            isAuthorized: { type: boolean, example: false }
+            createdAt: { type: string, format: date-time, nullable: true }
+            importSummary:
+              type: object
+              properties:
+                questionsCreated: { type: integer, example: 20 }
+                optionsPerQuestion: { type: integer, example: 4 }
+        meta: { type: object, additionalProperties: true }
+    ExamQuestionsResponse:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, example: true }
+        data:
+          type: object
+          required: [id, stage, cycleId, thematicAreaId, version, questions]
+          properties:
+            id: { type: integer, example: 12 }
+            title: { type: string, example: Family Planning Post-Test }
+            stage: { type: string, enum: [PRE_TEST, POST_TEST], example: POST_TEST }
+            cycleId: { type: integer, example: 1 }
+            thematicAreaId: { type: integer, example: 1 }
+            version: { type: integer, example: 1 }
+            totalQuestions: { type: integer, example: 20 }
+            totalMarks: { type: number, example: 20 }
+            questions:
+              type: array
+              items:
+                type: object
+                required: [id, text, order, marks, options]
+                properties:
+                  id: { type: integer, example: 101 }
+                  text: { type: string, example: Which method is long-acting? }
+                  order: { type: integer, example: 1 }
+                  marks: { type: number, example: 1 }
+                  options:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, label, text]
+                      properties:
+                        id: { type: integer, example: 1001 }
+                        label: { type: string, enum: [A, B, C, D], example: A }
+                        text: { type: string, example: Implant }
+    ExamPublicationResponse:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, example: true }
+        data:
+          type: object
+          required: [id, title, stage, version, isPublished, isAuthorized]
+          properties:
+            id: { type: integer, example: 12 }
+            title: { type: string, example: Family Planning Post-Test }
+            stage: { type: string, enum: [PRE_TEST, POST_TEST], example: POST_TEST }
+            cycleId: { type: integer, example: 1 }
+            thematicAreaId: { type: integer, example: 7 }
+            version: { type: integer, example: 1 }
+            isPublished: { type: boolean, example: true }
+            isAuthorized: { type: boolean, example: true }
+    ExamSummaryResponse:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, example: true }
+        data:
           type: array
           items:
-            $ref: '#/components/schemas/QuizOption'
-    LearningQuizQuestionWrite:
+            $ref: '#/components/schemas/ExamSummary'
+    MentorExamSummaryResponse:
       type: object
-      required:
-        - prompt
+      required: [success, data]
       properties:
-        prompt:
-          type: string
-          example: Which action is the first priority?
-        questionType:
-          type: string
-          example: single_choice
-        clinicalContext:
-          type: string
-          nullable: true
-          example: Labor ward
-        points:
-          type: number
-          example: 1
-        explanation:
-          type: string
-          nullable: true
-          example: Emergency assessment comes first.
-        orderNumber:
-          type: integer
-          example: 0
-        correctAnswer:
-          type: string
-          enum: [A, B, C, D]
-          example: B
-          description: Letter of the correct choice when using choices A-D.
-        choices:
-          type: object
-          description: A, B, C, and D answer texts. Stored as existing quiz options (A=0, B=1, C=2, D=3).
-          properties:
-            A:
-              type: string
-              example: Delay evaluation
-            B:
-              type: string
-              example: Start emergency assessment
-            C:
-              type: string
-              example: Discharge immediately
-            D:
-              type: string
-              example: Wait for lab results
-          example:
-            A: Delay evaluation
-            B: Start emergency assessment
-            C: Discharge immediately
-            D: Wait for lab results
-        options:
+        success: { type: boolean, example: true }
+        data:
           type: array
-          description: Alternative to choices. Use label A-D or isCorrect on each option.
+          items:
+            $ref: '#/components/schemas/MentorExamSummary'
+    ExamSummary:
+      type: object
+      required: [id, title, cycleId, cycle, thematicAreaId, thematicArea, questionSets]
+      properties:
+        id: { type: integer, example: 12 }
+        title: { type: string, example: Family Planning Examination }
+        description: { type: string, nullable: true }
+        cycleId: { type: integer, example: 1 }
+        thematicAreaId: { type: integer, example: 7 }
+        cycle:
+          type: object
+          nullable: true
+          properties:
+            id: { type: integer, example: 1 }
+            name: { type: string, example: Cycle 1 }
+            status: { type: string, example: active }
+        thematicArea:
+          type: object
+          nullable: true
+          properties:
+            id: { type: integer, example: 7 }
+            code: { type: string, example: FP }
+            name: { type: string, example: Family Planning }
+        questionSets:
+          type: array
           items:
             type: object
-            required: [text]
+            required: [id, stage, version, totalQuestions, totalMarks, isPublished, isAuthorized]
             properties:
-              text:
-                type: string
-                example: Start emergency assessment
-              isCorrect:
-                type: boolean
-                example: true
-              label:
-                type: string
-                enum: [A, B, C, D]
-                example: B
-              orderNumber:
-                type: integer
-                example: 1
-      example:
-        prompt: Which action is the first priority?
-        questionType: single_choice
-        clinicalContext: Labor ward
-        points: 1
-        explanation: Emergency assessment comes first.
-        orderNumber: 0
-        choices:
-          A: Delay evaluation
-          B: Start emergency assessment
-          C: Discharge immediately
-          D: Wait for lab results
-        correctAnswer: B
-    LearningQuizWrite:
+              id: { type: integer, example: 4 }
+              stage: { type: string, enum: [PRE_TEST, POST_TEST], example: POST_TEST }
+              version: { type: integer, example: 1 }
+              totalQuestions: { type: integer, example: 20 }
+              totalMarks: { type: number, example: 20 }
+              isPublished: { type: boolean, example: true }
+              isAuthorized: { type: boolean, example: true }
+    MentorExamSummary:
       type: object
-      required: [title, questions]
+      required: [id, title, cycleId, cycle, thematicAreaId, thematicArea, postTest]
       properties:
-        title:
-          type: string
-        description:
-          type: string
+        id: { type: integer, example: 12 }
+        title: { type: string, example: Family Planning Examination }
+        cycleId: { type: integer, example: 1 }
+        cycle:
+          type: object
           nullable: true
-        assessmentStage:
-          type: string
-          enum: [PRETEST, POST_TEST]
+          properties:
+            id: { type: integer, example: 1 }
+            name: { type: string, example: Cycle 1 }
+            status: { type: string, example: active }
+        thematicAreaId: { type: integer, example: 7 }
+        thematicArea:
+          type: object
           nullable: true
-        passScore:
-          type: number
-          minimum: 0
-        timeLimitMinutes:
-          type: integer
-          minimum: 0
-        attemptLimit:
-          type: integer
-          minimum: 0
-        questions:
-          type: array
-          minItems: 1
-          items:
-            $ref: '#/components/schemas/LearningQuizQuestionWrite'
-    Quiz:
+          properties:
+            id: { type: integer, example: 7 }
+            code: { type: string, example: FP }
+            name: { type: string, example: Family Planning }
+        postTest:
+          type: object
+          required: [stage, exists, isPublished, isAuthorized]
+          properties:
+            stage: { type: string, enum: [POST_TEST] }
+            exists: { type: boolean, example: true }
+            isPublished: { type: boolean, example: true }
+            isAuthorized: { type: boolean, example: true }
+    ExamDetailResponse:
       type: object
-      required:
-        - id
-        - moduleId
-        - title
+      required: [success, data]
       properties:
-        id:
-          type: integer
-          example: 4
-        moduleId:
-          type: integer
-          example: 1
-        title:
-          type: string
-          example: Infection prevention knowledge check
-        description:
-          type: string
-          nullable: true
-          example: Short assessment for the infection prevention module.
-        passScore:
-          type: number
-          example: 70
-        timeLimitMinutes:
-          type: integer
-          example: 15
-        attemptLimit:
-          type: integer
-          example: 1
-        isPublished:
-          type: boolean
-          example: true
-        isAuthorized:
-          type: boolean
-          description: Administrator approval, independent of publication.
-          example: true
-        createdBy:
-          type: integer
-          nullable: true
-        createdAt:
-          type: string
-          format: date-time
-          nullable: true
-        updatedAt:
-          type: string
-          format: date-time
-          nullable: true
-    QuizAttempt:
-      type: object
-      properties:
-        id:
-          type: integer
-          example: 20
-        quizId:
-          type: integer
-          example: 4
-        menteeId:
-          type: integer
-          example: 42
-        attemptNumber:
-          type: integer
-          example: 1
-        score:
-          type: number
-          example: 80
-        passed:
-          type: boolean
-          example: true
-        status:
-          type: string
-          enum:
-            - in_progress
-            - submitted
-            - completed
-          example: completed
-        startedAt:
-          type: string
-          format: date-time
-          nullable: true
-        completedAt:
-          type: string
-          format: date-time
-          nullable: true
-    QuizAnswerSubmission:
-      type: object
-      required:
-        - questionId
-      properties:
-        questionId:
-          type: integer
-          example: 9
-        selectedOptionId:
-          type: integer
-          nullable: true
-          example: 11
-        selectedOptionIds:
-          type: array
-          nullable: true
-          items:
-            type: integer
-          example:
-            - 11
-            - 12
-    QuizSubmissionRequest:
-      type: object
-      required:
-        - answers
-      properties:
-        answers:
-          type: array
-          items:
-            $ref: '#/components/schemas/QuizAnswerSubmission'
-      example:
-        answers:
-          - questionId: 9
-            selectedOptionId: 11
-          - questionId: 10
-            selectedOptionId: 15
-    QuizResult:
-      type: object
-      properties:
-        id:
-          type: integer
-          example: 20
-        quizId:
-          type: integer
-          example: 4
-        menteeId:
-          type: integer
-          example: 42
-        score:
-          type: number
-          example: 80
-        passed:
-          type: boolean
-          example: true
-        status:
-          type: string
-          example: completed
-        attemptNumber:
-          type: integer
-          example: 1
-        startedAt:
-          type: string
-          format: date-time
-          nullable: true
-        completedAt:
-          type: string
-          format: date-time
-          nullable: true
-      example:
-        id: 20
-        quizId: 4
-        menteeId: 42
-        score: 80
-        passed: true
-        status: completed
-        attemptNumber: 1
-        startedAt: '2026-10-11T09:15:00.000Z'
-        completedAt: '2026-10-11T09:17:30.000Z'
-
+        success: { type: boolean, example: true }
+        data:
+          allOf:
+            - $ref: '#/components/schemas/ExamSummary'
+            - type: object
+              properties:
+                questions:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      id: { type: integer, example: 101 }
+                      text: { type: string, example: Which method is long-acting? }
+                      type: { type: string, example: single_choice }
+                      marks: { type: number, example: 1 }
+                      order: { type: integer, example: 1 }
+                      options:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            id: { type: integer, example: 1001 }
+                            label: { type: string, enum: [A, B, C, D], example: A }
+                            text: { type: string, example: Implant }
     ThematicArea:
       type: object
       properties:
@@ -2667,23 +2657,6 @@ components:
                 type: string
                 example: 'Available mentor in facility'
 
-    SubmitQuizRequest:
-      type: object
-      required:
-        - answers
-      properties:
-        answers:
-          type: array
-          items:
-            $ref: '#/components/schemas/QuizAnswerSubmission'
-    QuizResultResponse:
-      type: object
-      properties:
-        success:
-          type: boolean
-          example: true
-        data:
-          $ref: '#/components/schemas/QuizResult'
     ThematicAreaResponse:
       type: object
       properties:
@@ -2833,18 +2806,8 @@ components:
         category:
           type: string
           nullable: true
-          enum: [PARTICIPANT_MANUAL, POWERPOINT_PRESENTATION, FACILITATOR_GUIDE, EXAMINATION, ANSWER_KEY]
+          enum: [PARTICIPANT_MANUAL, POWERPOINT_PRESENTATION, FACILITATOR_GUIDE]
           example: PARTICIPANT_MANUAL
-        examinationStage:
-          type: string
-          nullable: true
-          enum: [PRETEST, POST_TEST]
-          example: PRETEST
-        examination_stage:
-          type: string
-          nullable: true
-          enum: [PRETEST, POST_TEST]
-          example: PRETEST
         isRequired:
           type: boolean
           example: true
@@ -2875,6 +2838,12 @@ components:
           type: integer
           nullable: true
           example: 5
+        url:
+          type: string
+          nullable: true
+          format: uri
+          description: External video URL for a VIDEO resource, such as a YouTube link.
+          example: https://www.youtube.com/watch?v=dQw4w9WgXcQ
         createdBy:
           type: integer
           nullable: true
@@ -2956,34 +2925,62 @@ components:
     CreateResourceRequest:
       type: object
       description: >
-        Create a Resource after uploading its file with POST /api/v1/uploads.
-        Use snake_case request property names. EXAMINATION requires
-        examination_stage. For every other category, omit examination_stage
-        entirely; do not send null, an empty string, or a default stage.
-        FACILITATOR_GUIDE and ANSWER_KEY cannot be required for mentees.
+        Create a Resource, optionally after uploading its file with POST /api/v1/uploads.
+        VIDEO resources can use either an uploaded video file or an external HTTP(S)
+        video URL such as YouTube. When a VIDEO resource uses an external URL,
+        file_id is optional and uploaded-file MIME validation is not performed.
+        Use snake_case request property names. Participant Manuals and
+        Facilitator Guides belong to a thematic area and omit module_id;
+        PowerPoint Presentations remain module-specific. Practical assessment
+        checklists are managed through the Practical Checklist CSV Import API.
       required:
         - title
         - type
         - category
         - thematic_area_id
-        - module_id
-        - file_id
-      oneOf:
-        - title: Examination Resource
-          description: EXAMINATION requires examination_stage.
-          properties:
-            category:
-              enum: [EXAMINATION]
-          required:
-            - examination_stage
-        - title: Non-examination Resource
-          description: All non-examination categories must omit examination_stage.
-          properties:
-            category:
-              enum: [PARTICIPANT_MANUAL, POWERPOINT_PRESENTATION, FACILITATOR_GUIDE, ANSWER_KEY]
-          not:
-            required:
-              - examination_stage
+      allOf:
+        - oneOf:
+            - title: Thematic-area material
+              description: Participant Manuals and Facilitator Guides are not linked to modules.
+              properties:
+                category:
+                  enum: [PARTICIPANT_MANUAL, FACILITATOR_GUIDE]
+              not:
+                required:
+                  - module_id
+            - title: Module-specific material
+              description: PowerPoint Presentations remain linked to a Learning Module.
+              properties:
+                category:
+                  enum: [POWERPOINT_PRESENTATION]
+              required:
+                - module_id
+        - anyOf:
+            - title: VIDEO with external URL
+              properties:
+                type:
+                  enum: [video]
+                url:
+                  type: string
+                  format: uri
+                  pattern: '^https?://'
+              required: [url]
+            - title: VIDEO with uploaded file
+              properties:
+                type:
+                  enum: [video]
+                file_id:
+                  type: integer
+                  minimum: 1
+              required: [file_id]
+            - title: Non-video resource with uploaded file
+              properties:
+                type:
+                  enum: [pdf, presentation, audio]
+                file_id:
+                  type: integer
+                  minimum: 1
+              required: [file_id]
       properties:
         title:
           type: string
@@ -2995,47 +2992,41 @@ components:
           example: pdf
         category:
           type: string
-          enum: [PARTICIPANT_MANUAL, POWERPOINT_PRESENTATION, FACILITATOR_GUIDE, EXAMINATION, ANSWER_KEY]
+          enum: [PARTICIPANT_MANUAL, POWERPOINT_PRESENTATION, FACILITATOR_GUIDE]
           description: >
             Participant Manual - learning manual or reference material provided
             to participants. API value: PARTICIPANT_MANUAL. PowerPoint
             Presentation - presentation slides used during training. API value:
             POWERPOINT_PRESENTATION accepts any supported material type. Facilitator
             Guide - guidance material intended for facilitators, not mentees.
-            API value: FACILITATOR_GUIDE. Examination - an assessment document
-            classified as a pretest or post-test. API value: EXAMINATION.
-            Answer Key - document containing examination answers, intended for
-            authorized users. API value: ANSWER_KEY.
+            API value: FACILITATOR_GUIDE.
           example: PARTICIPANT_MANUAL
-        examination_stage:
-          type: string
-          enum: [PRETEST, POST_TEST]
-          description: >
-            Required only when category is EXAMINATION; omit this property
-            entirely for every other category. PRETEST means examination given
-            before the learning activity. POST_TEST means examination given
-            after the learning activity.
-          example: PRETEST
         is_required:
           type: boolean
           description: >
             Whether the Resource is required for mentees. If omitted, defaults
-            to true except for FACILITATOR_GUIDE and ANSWER_KEY, which default
-            to false and cannot be required.
+            to true except for FACILITATOR_GUIDE, which defaults to false and
+            cannot be required.
           example: true
         thematic_area_id:
           type: integer
           example: 1
         module_id:
           type: integer
+          description: Required for module-specific resources, including PowerPoint Presentations; omit for Participant Manuals and Facilitator Guides.
           example: 2
         file_id:
           type: integer
+          nullable: true
           example: 5
+          description: Required for uploaded resources; optional for a VIDEO resource that provides url.
         url:
           type: string
           nullable: true
-          description: Optional URL metadata; file_id remains required for Resource creation.
+          format: uri
+          pattern: '^https?://'
+          description: External HTTP(S) video URL (for example, a YouTube link); supported as a VIDEO content source.
+          example: https://www.youtube.com/watch?v=dQw4w9WgXcQ
     UpdateResourceRequest:
       type: object
       properties:
@@ -3048,16 +3039,7 @@ components:
         category:
           type: string
           nullable: true
-          enum: [PARTICIPANT_MANUAL, POWERPOINT_PRESENTATION, FACILITATOR_GUIDE, EXAMINATION, ANSWER_KEY]
-        examination_stage:
-          type: string
-          nullable: true
-          enum: [PRETEST, POST_TEST]
-          description: Required for EXAMINATION; clear or omit for other categories.
-        examinationStage:
-          type: string
-          nullable: true
-          enum: [PRETEST, POST_TEST]
+          enum: [PARTICIPANT_MANUAL, POWERPOINT_PRESENTATION, FACILITATOR_GUIDE]
         is_required:
           type: boolean
         isRequired:
@@ -3083,6 +3065,8 @@ components:
         url:
           type: string
           nullable: true
+          format: uri
+          description: External HTTP(S) video URL. For VIDEO resources, the resulting resource must retain a valid URL or uploaded video file.
     ResourceResponse:
       type: object
       properties:
@@ -3211,6 +3195,12 @@ components:
         context:
           type: string
           example: resource
+        storageProvider:
+          type: string
+          enum: [local, s3, cloudinary]
+          nullable: true
+          description: Storage backend that holds the file bytes. Null only for legacy records.
+          example: cloudinary
         mimeType:
           type: string
           example: application/pdf
@@ -3486,31 +3476,229 @@ components:
           format: date-time
     AssessmentPassingRule:
       type: object
+      description: Super Admin-configured passing thresholds. The applicable active rule is resolved dynamically by scope precedence (cycle + thematic area, then cycle, then thematic area, then system-wide) and is the source of truth for pre-test, post-test, and practical assessment thresholds. There is no hardcoded fallback.
       properties:
         id: { type: integer }
         cycle_id: { type: integer, nullable: true }
         thematic_area_id: { type: integer, nullable: true }
-        criteria_min_score: { type: integer, minimum: 0, maximum: 100 }
-        theory_min_score: { type: integer, minimum: 0, maximum: 100 }
-        practical_min_score: { type: integer, minimum: 1, maximum: 5 }
+        pre_test_threshold:
+          type: number
+          minimum: 0
+          maximum: 100
+          description: Minimum pre-test score required to pass.
+        post_test_threshold:
+          type: number
+          minimum: 0
+          maximum: 100
+          description: Minimum post-test score required to pass.
+        practical_threshold:
+          type: integer
+          minimum: 0
+          maximum: 100
+          description: Minimum practical assessment percentage (0-100) required to pass.
         is_active: { type: boolean }
     AssessmentPassingRuleCreateRequest:
       type: object
+      description: Threshold fields are pre_test_threshold (0-100, informational), post_test_threshold (0-100, mandatory), and practical_threshold (0-100 percentage, mandatory).
       properties:
         cycle_id: { type: integer, minimum: 1 }
         thematic_area_id: { type: integer, minimum: 1 }
-        criteria_min_score: { type: integer, minimum: 0, maximum: 100 }
-        theory_min_score: { type: integer, minimum: 0, maximum: 100 }
-        practical_min_score: { type: integer, minimum: 1, maximum: 5 }
+        pre_test_threshold: { type: number, minimum: 0, maximum: 100 }
+        post_test_threshold: { type: number, minimum: 0, maximum: 100 }
+        practical_threshold: { type: integer, minimum: 0, maximum: 100 }
     AssessmentPassingRuleUpdateRequest:
       type: object
       properties:
         cycle_id: { type: integer, minimum: 1 }
         thematic_area_id: { type: integer, minimum: 1 }
-        criteria_min_score: { type: integer, minimum: 0, maximum: 100 }
-        theory_min_score: { type: integer, minimum: 0, maximum: 100 }
-        practical_min_score: { type: integer, minimum: 1, maximum: 5 }
+        pre_test_threshold: { type: number, minimum: 0, maximum: 100 }
+        post_test_threshold: { type: number, minimum: 0, maximum: 100 }
+        practical_threshold: { type: integer, minimum: 0, maximum: 100 }
         is_active: { type: boolean }
+    AssessmentEligibilityResponse:
+      type: object
+      description: >-
+        Certificate eligibility evaluation for an assessment. Only the post-test
+        score and the practical score are mandatory certificate requirements and
+        are compared against the applicable active Super Admin-configured passing
+        rule (post_test_threshold, practical_threshold). The pre-test component is
+        diagnostic/informational only (informational=true,
+        required_for_certificate=false) and never blocks eligibility.
+      properties:
+        mentee_id: { type: integer }
+        assessment_id: { type: integer }
+        eligibility_status:
+          type: string
+          enum: [pending, eligible, not_eligible]
+        eligible_for_certificate: { type: boolean }
+        components:
+          type: object
+          properties:
+            pre_test:
+              $ref: '#/components/schemas/AssessmentEligibilityComponent'
+            post_test:
+              $ref: '#/components/schemas/AssessmentEligibilityComponent'
+            practical:
+              $ref: '#/components/schemas/AssessmentEligibilityComponent'
+        passing_rule:
+          type: object
+          nullable: true
+          properties:
+            id: { type: integer, nullable: true }
+            cycle_id: { type: integer, nullable: true }
+            thematic_area_id: { type: integer, nullable: true }
+            pre_test_threshold: { type: number }
+            post_test_threshold: { type: number }
+            practical_threshold: { type: integer }
+        unmet_requirements:
+          type: array
+          items: { type: string }
+        lifecycle_state:
+          type: string
+          enum: [draft, in_review, finalized, reviewed]
+        prerequisites_met: { type: boolean }
+    AssessmentEligibilityComponent:
+      type: object
+      properties:
+        score: { type: number, nullable: true }
+        score_percentage:
+          type: number
+          nullable: true
+          description: Practical component only — the legacy 1-5 practical score expressed as a percentage (score * 20).
+        minimum_score: { type: number, nullable: true }
+        status:
+          type: string
+          enum: [pending, passed, failed]
+        informational:
+          type: boolean
+          description: True for the pre-test component; informational components never affect eligibility.
+        required_for_certificate:
+          type: boolean
+          description: False for pre-test; true for post-test and practical.
+        exam_result:
+          type: object
+          nullable: true
+          properties:
+            exam_id: { type: integer }
+            exam_title: { type: string }
+            question_set_id: { type: integer }
+            submission_id: { type: integer }
+            submission_result_id: { type: integer }
+            stage: { type: string, enum: [PRE_TEST, POST_TEST] }
+            earned_marks: { type: number }
+            total_marks: { type: number }
+            percentage: { type: number }
+            evaluated_at: { type: string, format: date-time }
+        checklist_id: { type: integer, nullable: true }
+        checklist_version: { type: integer, nullable: true }
+        module_id:
+          type: integer
+          nullable: true
+          description: Learning module of the checklist used for the practical evaluation, derived through practical_checklist_id.
+        aggregation_method:
+          type: string
+          nullable: true
+          enum: [EQUAL_MODULE_WEIGHTING, null]
+          description: Present for module-scoped practicals; the thematic-area percentage is the equal-weighted mean of module percentages.
+        practical_percentage:
+          type: number
+          nullable: true
+          description: Official thematic-area practical percentage (0-100); null while any required module is incomplete.
+        required_modules: { type: integer, description: Number of required learning modules (0 in legacy mode). }
+        completed_modules: { type: integer, description: Modules with every required procedure submitted. }
+        pending_modules: { type: integer, description: Required modules still incomplete. }
+        modules:
+          type: array
+          description: Per-module practical status for every learning module the mentee is assigned in this thematic area. Empty when the mentee has no module assignments (legacy single-result mode).
+          items:
+            type: object
+            properties:
+              module_id: { type: integer }
+              module_title: { type: string, nullable: true }
+              status:
+                type: string
+                enum: [pending, passed, failed]
+                description: passed only when every published checklist procedure in the module has a submitted result and the module percentage meets the configured threshold.
+              completed: { type: boolean, description: True when every required procedure has a submitted result. }
+              percentage:
+                type: number
+                nullable: true
+                description: Module practical percentage (pooled earned/max item points); null until complete.
+              total_earned_points: { type: integer, nullable: true }
+              maximum_possible_points: { type: integer, nullable: true }
+              procedures:
+                type: array
+                description: Per-procedure practical status within the module (latest published checklist version per procedure).
+                items:
+                  type: object
+                  properties:
+                    procedure: { type: string }
+                    checklist_id: { type: integer }
+                    checklist_version: { type: integer }
+                    result_id: { type: integer, nullable: true }
+                    practical_score: { type: integer, nullable: true }
+                    practical_passed: { type: boolean, nullable: true }
+                    practical_percentage: { type: number, nullable: true }
+                    total_earned_points: { type: integer, nullable: true }
+                    maximum_possible_points: { type: integer, nullable: true }
+                    completed: { type: boolean }
+                    submitted_at: { type: string, format: date-time, nullable: true }
+                    status:
+                      type: string
+                      enum: [pending, passed, failed]
+              result_id: { type: integer, nullable: true }
+              procedure: { type: string, nullable: true }
+              practical_score: { type: integer, nullable: true }
+              practical_passed: { type: boolean, nullable: true }
+              checklist_id: { type: integer, nullable: true }
+              checklist_version: { type: integer, nullable: true }
+              submitted_at: { type: string, format: date-time, nullable: true }
+    AssessmentPracticalResult:
+      type: object
+      description: Independent per-module practical evaluation result stored for an assessment.
+      properties:
+        id: { type: integer }
+        assessment_id: { type: integer }
+        module_id:
+          type: integer
+          nullable: true
+          description: Learning module evaluated; null for legacy module-less checklists.
+        module:
+          type: object
+          nullable: true
+          properties:
+            id: { type: integer }
+            title: { type: string }
+        procedure: { type: string }
+        practical_checklist_id: { type: integer, nullable: true }
+        practical_checklist_version: { type: integer, nullable: true }
+        practical_score: { type: integer, nullable: true }
+        practical_passed: { type: boolean, nullable: true }
+        total_earned_points: { type: integer, nullable: true, description: Sum of item rating scores for this procedure scope. }
+        maximum_possible_points: { type: integer, nullable: true, description: Rated item count x 5. }
+        practical_percentage: { type: number, nullable: true, description: Procedure-scope percentage (earned/max x 100). }
+        item_results:
+          type: array
+          description: Per-item ratings with the checklist version snapshot used for the evaluation.
+          items:
+            type: object
+            properties:
+              id: { type: integer }
+              checklist_item_id: { type: integer }
+              rating:
+                type: string
+                nullable: true
+                enum: [EXCELLENT, VERY_GOOD, GOOD, SATISFACTORY, POOR, null]
+              score: { type: integer, nullable: true, description: Backend-derived points (5-1 for ratings, legacy 0-4 otherwise). }
+              status: { type: string, enum: [draft, submitted] }
+        status:
+          type: string
+          enum: [draft, submitted]
+        evaluated_by: { type: integer, nullable: true }
+        evaluated_at: { type: string, format: date-time, nullable: true }
+        submitted_at: { type: string, format: date-time, nullable: true }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
     CreateGuideRequest:
       type: object
       required:
@@ -3806,13 +3994,6 @@ components:
       schema:
         type: integer
         minimum: 1
-    QuizId:
-      name: quizId
-      in: path
-      required: true
-      schema:
-        type: integer
-        minimum: 1
     MentorId:
       name: mentorId
       in: path
@@ -3939,6 +4120,102 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/NotificationListResponse'
+          examples:
+            resourceCompleted:
+              summary: Resource completed
+              value:
+                success: true
+                data:
+                  - id: 101
+                    type: resource_completed
+                    title: Resource completed
+                    body: 'You completed the learning resource "Clinical resource".'
+                    isRead: false
+                    referenceType: resource_assignment
+                    referenceId: 41
+                    menteeId: 7
+                    assignmentId: 12
+                    thematicAreaId: 4
+                    cycleId: 3
+                    createdAt: '2026-12-20T00:00:00.000Z'
+            batchCompleted:
+              summary: Batch/module completed
+              value:
+                success: true
+                data:
+                  - id: 102
+                    type: batch_completed
+                    title: Batch completed
+                    body: 'You completed the learning module "Learning module".'
+                    isRead: false
+                    referenceType: learning_module
+                    referenceId: 7
+                    createdAt: '2026-12-20T00:00:00.000Z'
+            preTestCompleted:
+              summary: PRE_TEST result
+              value:
+                success: true
+                data:
+                  - id: 103
+                    type: pre_test_completed
+                    title: PRE_TEST completed
+                    body: 'Your PRE_TEST result: 8 of 10 marks (80%).'
+                    isRead: false
+                    referenceType: exam_submission_result
+                    referenceId: 56
+                    createdAt: '2026-12-20T00:00:00.000Z'
+            postTestAuthorized:
+              summary: Mentor grants individual POST_TEST access
+              value:
+                success: true
+                data:
+                  - id: 104
+                    type: post_test_authorized
+                    title: POST_TEST Authorized
+                    body: 'Your mentor has authorized you to take the POST_TEST. You can now start your assessment.'
+                    isRead: false
+                    referenceType: exam_post_test_access_grant
+                    referenceId: 33
+                    createdAt: '2026-12-20T00:00:00.000Z'
+            postTestCompleted:
+              summary: POST_TEST result
+              value:
+                success: true
+                data:
+                  - id: 105
+                    type: post_test_completed
+                    title: POST_TEST completed
+                    body: 'Your POST_TEST result: 9 of 10 marks (90%).'
+                    isRead: false
+                    referenceType: exam_submission_result
+                    referenceId: 57
+                    createdAt: '2026-12-20T00:00:00.000Z'
+            resourceAssigned:
+              summary: Resource assigned
+              value:
+                success: true
+                data:
+                  - id: 106
+                    type: resource_assigned
+                    title: Learning resource assigned
+                    body: 'The learning resource "Clinical resource" has been assigned to a mentee.'
+                    isRead: false
+                    referenceType: resource_assignment
+                    referenceId: 42
+                    createdAt: '2026-12-20T00:00:00.000Z'
+            practicalResultSubmitted:
+              summary: Practical result submitted
+              value:
+                success: true
+                data:
+                  - id: 107
+                    type: practical_result_submitted
+                    title: Practical assessment result submitted
+                    body: 'Your practical assessment for Procedure A was submitted: 88%.'
+                    isRead: false
+                    referenceType: assessment_practical_result
+                    referenceId: 88
+                    createdAt: '2026-12-20T00:00:00.000Z'
     NotificationItem:
       description: Notification returned.
       content:
@@ -4010,18 +4287,14 @@ tags:
     description: Retrieve learning modules and module availability for authenticated users.
   - name: Learning Content Management
     description: Create, update, and delete learning modules and content.
-  - name: Quiz Retrieval
-    description: Retrieve quizzes available to the authenticated mentee.
-  - name: Quiz Question Management
-    description: Create and manage quizzes, questions, and answer options.
+  - name: Mentor-to-Mentee Learning Module Assignment
+    description: Grant, revoke, and review mentee access and learning progress for modules.
   - name: Module Completion
     description: Track learning content progress and confirm module completion.
-  - name: Quiz Attempt Management
-    description: Start quiz attempts and submit answers.
-  - name: Quiz Results & History
-    description: Retrieve quiz results and attempt history.
-  - name: Answer Key
-    description: Retrieve quiz answer keys for authorized users.
+  - name: Exams
+    description: Examination import and question retrieval for PRE_TEST and POST_TEST stages.
+  - name: Devices
+    description: Authenticated device-token registration for push notifications.
   - name: Notifications
     description: Notifications belonging to the authenticated user.
   - name: Certificates
@@ -4041,9 +4314,11 @@ tags:
   - name: Logbook
     description: Mentee clinical procedure logbook entries and mentor review workflow
   - name: Assessments
-    description: Clinical competency assessments, scoring, criteria, and evidence
+    description: Clinical competency assessments covering pre-test, post-test, practical assessment, review, and certificate eligibility
   - name: Assessment Passing Rules
-    description: System administrator configuration of criteria, theory, and practical score thresholds
+    description: System administrator configuration of pre-test, post-test, and practical passing thresholds
+  - name: Practical Checklists
+    description: Versioned practical assessment checklist templates managed by Super Admin and evaluated by mentors
   - name: Sessions
     description: Clinical encounter sessions, scheduling, notes, and virtual rooms
   - name: News
@@ -4072,7 +4347,7 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
     patch:
       summary: Update current user's editable profile fields
-      description: Only full_name, phone, highest_qualification, training_status, and avatar_url are editable. Role, status, facility, and credential fields cannot be changed here.
+      description: Only full_name and phone are editable by the user. All other profile fields — including email, avatar, qualifications, training status, thematic area, facility, and role — are managed by administrators via PATCH /api/v1/users/{id}.
       tags:
         - Users
       security:
@@ -4227,7 +4502,7 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
     post:
       summary: Provision a user (administrators only)
-      description: Public self-registration is not supported. System Admins can create any role; Facility Admins can create mentors and mentees within their facility but cannot create Facility Admin or System Admin accounts. Password change is required by default.
+      description: Public self-registration is not supported. System Admins can create any role; Facility Admins can create mentors and mentees within their facility but cannot create Facility Admin or System Admin accounts. Password change is required by default. A facility_admin account requires facility_id and each facility may have at most one active facility administrator (409 FACILITY_ADMIN_EXISTS).
       tags:
         - Users
       security:
@@ -4270,7 +4545,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         '409':
-          description: Email already exists
+          description: Email already exists, or the facility already has an active facility administrator
           content:
             application/json:
               schema:
@@ -4317,6 +4592,74 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         '404':
           description: User not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    patch:
+      summary: Update a user's profile and account details (administrators only)
+      description: >-
+        System Admins can update any user; Facility Admins can only update users
+        within their own facility and can never modify administrator accounts or
+        assign admin-level roles. Editable fields: full_name, email, phone,
+        highest_qualification, training_status, avatar_url, thematic_area_id
+        (mentors and mentees only), facility_id, role, and an optional password reset (sets
+        must_change_password and revokes refresh tokens). A facility may have at
+        most one active facility administrator: assigning the facility_admin role
+        or changing a facility_admin's facility_id fails with 409
+        FACILITY_ADMIN_EXISTS when another active facility administrator already
+        exists, and a facility_admin must always have a facility_id. Account
+        status is managed separately via PATCH /api/v1/users/{id}/status.
+      tags:
+        - Users
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateUserRequest'
+      responses:
+        '200':
+          description: User updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserProfileResponse'
+        '400':
+          description: Invalid user ID, unsupported fields, or validation error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: Missing or invalid access token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Administrator role required, user outside facility scope, or role/facility assignment not permitted
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: User, facility, or thematic area not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: Email already exists, administrator cannot change their own role, or the facility already has an active facility administrator
           content:
             application/json:
               schema:
@@ -4568,6 +4911,67 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+    delete:
+      summary: Delete a facility
+      description: System Admin only. Permanently deletes a facility. Facilities referenced by users, mentorship cycle links, or mentor-mentee assignments cannot be deleted (409) and must have those references removed first.
+      tags:
+        - Facilities
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+      responses:
+        '200':
+          description: Facility deleted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    type: object
+                    properties:
+                      id:
+                        type: integer
+                      deleted:
+                        type: boolean
+        '400':
+          description: Invalid facility ID
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: System Admin role required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Facility not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: Facility is referenced by users, cycle links, or assignments
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   /api/v1/mentorship-cycles:
     get:
       summary: List mentorship cycles
@@ -4742,6 +5146,67 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         '404':
           description: Cycle not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    delete:
+      summary: Delete a mentorship cycle
+      description: Administrators only (System Admin and Facility Admin). Permanently deletes a cycle and its facility/thematic-area links. Only cycles without assignments, assessments, or exams can be deleted; cycles with operational records must be cancelled via PATCH /api/v1/mentorship-cycles/{id}/status instead (409).
+      tags:
+        - Mentorship Cycles
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+      responses:
+        '200':
+          description: Cycle deleted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    type: object
+                    properties:
+                      id:
+                        type: integer
+                      deleted:
+                        type: boolean
+        '400':
+          description: Invalid cycle ID
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Administrator role required (System Admin or Facility Admin)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Cycle not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: Cycle has assignments, assessments, exams, or other dependent records and must be cancelled instead
           content:
             application/json:
               schema:
@@ -5753,6 +6218,110 @@ paths:
     servers:
       - url: http://localhost:5000/api/v1
         description: Local development server
+  /api/v1/devices/fcm-token:
+    post:
+      tags: [Devices]
+      summary: Register or update an authenticated user's FCM device token
+      description: The user is derived from the access token. A token already associated with another account is atomically reassigned to the authenticated user. Tokens are never returned.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [fcm_token, device_type]
+              properties:
+                fcm_token:
+                  type: string
+                  minLength: 1
+                  maxLength: 4096
+                  description: FCM registration token for this app installation.
+                  example: FCM_REGISTRATION_TOKEN
+                device_type:
+                  type: string
+                  enum: [ANDROID, IOS]
+                  example: ANDROID
+                previous_fcm_token:
+                  type: string
+                  maxLength: 4096
+                  description: Optional previous token to remove for this authenticated user when the token rotates.
+              additionalProperties: false
+      responses:
+        '200':
+          description: Device token registered or updated; the token is not included in the response.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: object
+                    properties:
+                      registered:
+                        type: boolean
+                        example: true
+              example:
+                success: true
+                data:
+                  registered: true
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/ServerError'
+    delete:
+      tags: [Devices]
+      summary: Delete an FCM token owned by the authenticated user
+      description: Deletes only the matching token belonging to the authenticated user. The token is never returned.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [fcm_token]
+              properties:
+                fcm_token:
+                  type: string
+                  minLength: 1
+                  maxLength: 4096
+                  example: FCM_REGISTRATION_TOKEN
+              additionalProperties: false
+      responses:
+        '200':
+          description: Token deletion result; deleting a missing or other user's token is safe.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: object
+                    properties:
+                      deleted:
+                        type: boolean
+                        example: true
+              example:
+                success: true
+                data:
+                  deleted: true
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/ServerError'
   /api/v1/notifications:
     get:
       tags: [Notifications]
@@ -5842,6 +6411,215 @@ paths:
           $ref: '#/components/responses/NotFound'
         '500':
           $ref: '#/components/responses/ServerError'
+  /api/v1/exams/questions:
+    get:
+      tags: [Exams]
+      summary: Retrieve examination questions for the authenticated mentee
+      description: Returns the published and authorized PRE_TEST or POST_TEST examination matching the requested cycle and thematic area. The mentee must have an active assignment in the same facility, cycle, and thematic area. PRE_TEST has no module-completion or mentor-approval prerequisite. POST_TEST additionally requires PRE_TEST submission, confirmed completion of required published modules, and explicit access granted by the assigned mentor. Correct-answer information is never returned.
+      operationId: getExamQuestions
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: stage
+          in: query
+          required: true
+          schema: { type: string, enum: [PRE_TEST, POST_TEST] }
+        - name: cycle_id
+          in: query
+          required: true
+          schema: { type: integer, minimum: 1 }
+        - name: thematic_area_id
+          in: query
+          required: true
+          schema: { type: integer, minimum: 1 }
+      responses:
+        '200':
+          description: Examination questions returned without answer keys.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExamQuestionsResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: No eligible examination exists for the requested scope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: More than one published examination version matches the scope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/exams:
+    get:
+      tags: [Exams]
+      summary: List examinations
+      description: System Admins can list all examinations using the full management summary. Mentors can list only examinations matching their active cycle and thematic-area assignments; their response contains only basic metadata and POST_TEST publication/authorization status, never questions, options, or answers. Facility Admins are not authorized.
+      operationId: listExams
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Examinations returned successfully.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/ExamSummaryResponse'
+                  - $ref: '#/components/schemas/MentorExamSummaryResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/v1/exams/{examId}:
+    get:
+      tags: [Exams]
+      summary: Retrieve an examination by ID
+      description: Returns examination metadata, ordered questions, and ordered options for System Admins only. Mentors and Facility Admins cannot retrieve question content. Correct-answer fields are never returned.
+      operationId: getExam
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: examId
+          in: path
+          required: true
+          schema: { type: integer, minimum: 1 }
+      responses:
+        '200':
+          description: Examination returned successfully.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExamDetailResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Exam not found or outside the actor's scope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/exams/{examId}/publish:
+    post:
+      tags: [Exams]
+      summary: Publish an examination
+      description: Super Admin only. Publishes the latest question set for the selected PRE_TEST or POST_TEST stage. Publication alone is not enough for mentee access; the examination must also be authorized.
+      operationId: publishExam
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: examId
+          in: path
+          required: true
+          schema: { type: integer, minimum: 1 }
+        - name: stage
+          in: query
+          required: true
+          description: Examination stage to publish.
+          schema:
+            type: string
+            enum: [PRE_TEST, POST_TEST]
+      responses:
+        '200':
+          description: Examination published successfully.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExamPublicationResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Exam not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/exams/{examId}/authorize:
+    post:
+      tags: [Exams]
+      summary: Authorize an examination
+      description: Super Admin only. Authorizes the latest question set for the selected PRE_TEST or POST_TEST stage. Mentee access requires both authorization and publication.
+      operationId: authorizeExam
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: examId
+          in: path
+          required: true
+          schema: { type: integer, minimum: 1 }
+        - name: stage
+          in: query
+          required: true
+          description: Examination stage to authorize.
+          schema:
+            type: string
+            enum: [PRE_TEST, POST_TEST]
+      responses:
+        '200':
+          description: Examination authorized successfully.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExamPublicationResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Exam not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/exams/import:
+    post:
+      tags: [Exams]
+      summary: Import an examination from CSV
+      description: Creates an unpublished examination with four-option multiple-choice questions. Only Super Admin users may import examinations. PRE_TEST records baseline knowledge and POST_TEST records the post-training stage.
+      operationId: importExamFromCsv
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/ExamImportRequest'
+            encoding:
+              file:
+                contentType: text/csv
+      responses:
+        '201':
+          description: Examination created successfully.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExamImportResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
   /api/v1/learning/modules:
     get:
       tags: [Learning Modules]
@@ -6057,235 +6835,6 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
-  /api/v1/learning/thematic-areas/{thematicAreaId}/quiz:
-    parameters:
-      - $ref: '#/components/parameters/ThematicAreaId'
-    get:
-      tags: [Quiz Retrieval]
-      summary: Get the quiz owned by a thematic area
-      security:
-        - bearerAuth: []
-      responses:
-        '200': { $ref: '#/components/responses/LearningObject' }
-        '403': { $ref: '#/components/responses/Forbidden' }
-        '404': { $ref: '#/components/responses/NotFound' }
-    post:
-      tags: [Quiz Question Management]
-      summary: Create a quiz owned by a thematic area
-      description: Super Admin only. A thematic area may have one active quiz.
-      security:
-        - bearerAuth: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/LearningQuizWrite'
-      responses:
-        '201': { $ref: '#/components/responses/LearningCreated' }
-        '400': { $ref: '#/components/responses/BadRequest' }
-        '403': { $ref: '#/components/responses/Forbidden' }
-        '409': { $ref: '#/components/responses/Conflict' }
-  /api/v1/learning/modules/{moduleId}/quizzes:
-    parameters:
-      - $ref: '#/components/parameters/ModuleId'
-    get:
-      tags: [Quiz Retrieval]
-      summary: Get the quiz for a module
-      description: For mentees, eligibility uses Resource-based progress for cycleId. If omitted, the cycle is inferred only when exactly one valid assignment context exists; multiple contexts return 400. Incomplete or unconfirmed Resource progress returns 409. Administrator and mentor behavior is unchanged.
-      parameters:
-        - $ref: '#/components/parameters/CycleIdQuery'
-      security:
-        - bearerAuth: []
-      responses:
-        '200':
-          $ref: '#/components/responses/LearningObject'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '409':
-          $ref: '#/components/responses/Conflict'
-    post:
-      tags: [Quiz Question Management]
-      summary: Create a quiz for a module
-      description: Super Admin only. Facility Admins and mentors cannot create quizzes.
-      security:
-        - bearerAuth: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [title, assessmentStage]
-              properties:
-                title:
-                  type: string
-                description:
-                  type: string
-                  nullable: true
-                assessmentStage:
-                  type: string
-                  enum: [PRETEST, POST_TEST]
-                  description: Required stage for this examination quiz.
-                passScore:
-                  type: number
-                  minimum: 0
-                timeLimitMinutes:
-                  type: integer
-                  minimum: 0
-                attemptLimit:
-                  type: integer
-                  minimum: 0
-                isPublished:
-                  type: boolean
-                isAuthorized:
-                  type: boolean
-                questions:
-                  type: array
-                  description: Optional questions with A-D choices. Existing question and option endpoints remain available.
-                  items:
-                    type: object
-                    required: [prompt]
-                    properties:
-                      prompt:
-                        type: string
-                      questionType:
-                        type: string
-                      clinicalContext:
-                        type: string
-                        nullable: true
-                      points:
-                        type: number
-                      explanation:
-                        type: string
-                        nullable: true
-                      orderNumber:
-                        type: integer
-                      correctAnswer:
-                        type: string
-                        enum: [A, B, C, D]
-                      options:
-                        type: array
-                        items:
-                          type: object
-                          required: [text]
-                          properties:
-                            text:
-                              type: string
-                            isCorrect:
-                              type: boolean
-                            label:
-                              type: string
-                              enum: [A, B, C, D]
-                            orderNumber:
-                              type: integer
-                      choices:
-                        type: object
-                        properties:
-                          A:
-                            type: string
-                          B:
-                            type: string
-                          C:
-                            type: string
-                          D:
-                            type: string
-            example:
-              title: Maternal health knowledge check
-              description: Post-module quiz
-              passScore: 70
-              timeLimitMinutes: 20
-              attemptLimit: 2
-              isPublished: false
-              isAuthorized: false
-              questions:
-                - prompt: Which action is the first priority?
-                  choices:
-                    A: Delay evaluation
-                    B: Start emergency assessment
-                    C: Discharge immediately
-                    D: Wait for lab results
-                  correctAnswer: B
-      responses:
-        '201':
-          $ref: '#/components/responses/LearningCreated'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
-  /api/v1/learning/quizzes/{quizId}:
-    parameters:
-      - $ref: '#/components/parameters/QuizId'
-    get:
-      tags: [Quiz Retrieval]
-      summary: Get a quiz for the authenticated mentee
-      description: Mentee only. Eligibility uses Resource-based progress for cycleId. If omitted, the cycle is inferred only when exactly one valid assignment context exists; multiple contexts return 400, while incomplete or unconfirmed Resource progress returns 409. Use question and option ids from this response when submitting answers. Correct answers are not included.
-      parameters:
-        - $ref: '#/components/parameters/CycleIdQuery'
-      security:
-        - bearerAuth: []
-      responses:
-        '200':
-          $ref: '#/components/responses/LearningObject'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '409':
-          $ref: '#/components/responses/Conflict'
-    patch:
-      tags: [Quiz Question Management]
-      summary: Partially update a quiz
-      description: Facility Admin only, limited to quizzes whose module belongs to the administrator's facility.
-      security:
-        - bearerAuth: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                title:
-                  type: string
-                description:
-                  type: string
-                  nullable: true
-                passScore:
-                  type: number
-                timeLimitMinutes:
-                  type: integer
-                attemptLimit:
-                  type: integer;[]''
-                isPublished:
-                  type: boolean
-                isAuthorized:
-                  type: boolean
-      responses:
-        '200':
-          $ref: '#/components/responses/LearningObject'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
   /api/v1/learning/my/modules:
     get:
       tags: [Learning Modules]
@@ -6399,84 +6948,6 @@ paths:
       summary: Confirm completion of a learning module
       security:
         - bearerAuth: []
-      responses:
-        '200':
-          $ref: '#/components/responses/LearningObject'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '409':
-          $ref: '#/components/responses/Conflict'
-  /api/v1/learning/modules/{moduleId}/quiz:
-    parameters:
-      - $ref: '#/components/parameters/ModuleId'
-    get:
-      tags: [Quiz Retrieval]
-      summary: Get the quiz for a module
-      description: Mentee eligibility uses Resource-based progress for cycleId. If omitted, the cycle is inferred only when exactly one valid assignment context exists; multiple contexts return 400, while incomplete or unconfirmed Resource progress returns 409.
-      parameters:
-        - $ref: '#/components/parameters/CycleIdQuery'
-      security:
-        - bearerAuth: []
-      responses:
-        '200':
-          $ref: '#/components/responses/LearningObject'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '409':
-          $ref: '#/components/responses/Conflict'
-  /api/v1/learning/quizzes/{quizId}/start:
-    parameters:
-      - $ref: '#/components/parameters/QuizId'
-    post:
-      tags: [Quiz Attempt Management]
-      summary: Start a quiz attempt
-      description: Eligibility is revalidated against cycleId before an attempt is created. If omitted, the cycle is inferred only when exactly one valid assignment context exists; multiple contexts return 400. Attempt limits remain global per mentee and quiz across cycles, preserving historical attempt counts.
-      parameters:
-        - $ref: '#/components/parameters/CycleIdQuery'
-      security:
-        - bearerAuth: []
-      responses:
-        '201':
-          $ref: '#/components/responses/LearningCreated'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '409':
-          $ref: '#/components/responses/Conflict'
-  /api/v1/learning/quizzes/{quizId}/submit:
-    parameters:
-      - $ref: '#/components/parameters/QuizId'
-    post:
-      tags: [Quiz Attempt Management]
-      summary: Submit answers for a quiz attempt
-      description: Submits quiz answers for an active attempt and returns the result. Eligibility is revalidated against cycleId; if omitted, the cycle is inferred only when exactly one valid assignment context exists, and multiple contexts return 400.
-      parameters:
-        - $ref: '#/components/parameters/CycleIdQuery'
-      security:
-        - bearerAuth: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/QuizSubmissionRequest'
       responses:
         '200':
           $ref: '#/components/responses/LearningObject'
@@ -6639,7 +7110,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/QuizSubmissionRequest'
+              $ref: '#/components/schemas/FindMatchesRequest'
       responses:
         '200':
           $ref: '#/components/responses/LearningObject'
@@ -6653,207 +7124,6 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
-  /api/v1/learning/quizzes/{quizId}/results:
-    parameters:
-      - $ref: '#/components/parameters/QuizId'
-    get:
-      tags: [Quiz Results & History]
-      summary: Get the authenticated mentee's quiz results
-      security:
-        - bearerAuth: []
-      responses:
-        '200':
-          $ref: '#/components/responses/LearningList'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
-  /api/v1/learning/quizzes/{quizId}/attempts:
-    parameters:
-      - $ref: '#/components/parameters/QuizId'
-    get:
-      tags: [Quiz Results & History]
-      summary: List the authenticated mentee's quiz attempts
-      security:
-        - bearerAuth: []
-      responses:
-        '200':
-          $ref: '#/components/responses/LearningList'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
-  /api/v1/learning/quizzes/{quizId}/answer-key:
-    parameters:
-      - $ref: '#/components/parameters/QuizId'
-    get:
-      tags: [Answer Key]
-      summary: Get the answer key for a quiz
-      description: Facility Admin for quizzes in their facility. Mentors can view quiz answer keys for modules in thematic areas where they have an active assignment, when the quiz/module is published and authorized. No manual permission grant is required.
-      security:
-        - bearerAuth: []
-      responses:
-        '200':
-          $ref: '#/components/responses/LearningObject'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
-  /api/v1/learning/quizzes/{quizId}/questions:
-    parameters:
-      - $ref: '#/components/parameters/QuizId'
-    get:
-      tags: [Quiz Question Management]
-      summary: List questions in a quiz
-      description: Facility Admin for quizzes in their facility. Mentors with normal authorized module access can view question and option text, but correct answers are excluded. Use the answer-key endpoint for protected correct answers.
-      security:
-        - bearerAuth: []
-      responses:
-        '200':
-          $ref: '#/components/responses/LearningList'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
-    post:
-      tags: [Quiz Question Management]
-      summary: Add a question to a quiz
-      description: Super Admin only. Include choices A-D and correctAnswer, or add options separately.
-      security:
-        - bearerAuth: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/LearningQuizQuestionWrite'
-            example:
-              prompt: Which action is the first priority?
-              questionType: single_choice
-              clinicalContext: Labor ward
-              points: 1
-              explanation: Emergency assessment comes first.
-              orderNumber: 0
-              choices:
-                A: Delay evaluation
-                B: Start emergency assessment
-                C: Discharge immediately
-                D: Wait for lab results
-              correctAnswer: B
-      responses:
-        '201':
-          $ref: '#/components/responses/LearningCreated'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
-  /api/v1/learning/quizzes/{quizId}/questions/{questionId}:
-    parameters:
-      - $ref: '#/components/parameters/QuizId'
-      - $ref: '#/components/parameters/QuestionId'
-    put:
-      tags: [Quiz Question Management]
-      summary: Replace a quiz question
-      description: Super Admin only.
-      security:
-        - bearerAuth: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/LearningQuizQuestionWrite'
-            example:
-              prompt: Which action is the first priority?
-              questionType: single_choice
-              clinicalContext: Labor ward
-              points: 1
-              explanation: Emergency assessment comes first.
-              orderNumber: 0
-              choices:
-                A: Delay evaluation
-                B: Start emergency assessment
-                C: Discharge immediately
-                D: Wait for lab results
-              correctAnswer: B
-      responses:
-        '200':
-          $ref: '#/components/responses/LearningObject'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
-    delete:
-      tags: [Quiz Question Management]
-      summary: Delete a quiz question
-      security:
-        - bearerAuth: []
-      responses:
-        '200':
-          $ref: '#/components/responses/LearningAction'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          description: Facility scope violation
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
-  /api/v1/learning/questions/{questionId}/options:
-    parameters:
-      - $ref: '#/components/parameters/QuestionId'
-    post:
-      tags: [Quiz Question Management]
-      summary: Add an answer option to a quiz question
-      description: Facility Admin only. label A-D maps to existing option order.
-      security:
-        - bearerAuth: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/LearningOptionWrite'
-      responses:
-        '201':
-          $ref: '#/components/responses/LearningCreated'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
   /api/v1/progress/mentees/{menteeId}/knowledge-snapshots:
     get:
       summary: Get a mentee's knowledge-score snapshots
@@ -6903,37 +7173,10 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
           $ref: '#/components/responses/NotFound'
-  /api/v1/learning/questions/{questionId}/options/{optionId}:
-    parameters:
-      - $ref: '#/components/parameters/QuestionId'
-      - $ref: '#/components/parameters/OptionId'
-    put:
-      tags: [Quiz Question Management]
-      summary: Replace an answer option
-      description: Facility Admin only.
-      security:
-        - bearerAuth: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/LearningOptionWrite'
-      responses:
-        '200':
-          $ref: '#/components/responses/LearningObject'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
   /api/v1/progress/mentees/{menteeId}/competencies:
     get:
       summary: Get a mentee's competency breakdown
-      description: Returns the latest competency scores by thematic area for a specific mentee. Mentees can view their own breakdown; Facility Admins can view breakdown within their facility.
+      description: Only mentees (their own breakdown) and Facility Admins (mentees in their facility) may access this endpoint. Mentors and System Admins are denied; the target account must be a mentee.
       tags:
         - Progress
       security:
@@ -6971,7 +7214,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         '404':
-          description: Mentee not found
+          description: Target is not a mentee, does not exist, or is outside the Facility Admin's facility.
           content:
             application/json:
               schema:
@@ -7199,6 +7442,7 @@ paths:
   /api/v1/assessment-passing-rules:
     get:
       summary: List assessment passing rules
+      description: Lists Super Admin-configured passing rules. Administrators can view rules; the applicable active rule is resolved by scope precedence (cycle + thematic area, then cycle, then thematic area, then system-wide) and supplies the pre_test_threshold, post_test_threshold, and practical_threshold used for assessment and certificate eligibility. There is no hardcoded fallback when no rule applies.
       tags: [Assessment Passing Rules]
       security:
         - bearerAuth: []
@@ -7216,6 +7460,7 @@ paths:
                     items: { $ref: '#/components/schemas/AssessmentPassingRule' }
     post:
       summary: Create an assessment passing rule
+      description: Creates a passing rule for a scope (system-wide when cycle_id and thematic_area_id are null). Only one active rule may exist per scope. Thresholds are pre_test_threshold (0-100), post_test_threshold (0-100), and practical_threshold (0-100 percentage). System Admin only.
       tags: [Assessment Passing Rules]
       security:
         - bearerAuth: []
@@ -7278,7 +7523,7 @@ paths:
   /api/v1/certificates/eligibility/{mentee_id}/{cycle_id}/{thematic_area_id}:
     get:
       summary: Check certificate eligibility
-      description: Evaluates whether a mentee is eligible for a certificate in a specific cycle and thematic area. Requires a finalized assessment with theory_passed=true and practical_passed=true, and no existing active certificate.
+      description: Evaluates whether a mentee is eligible for a certificate in a specific cycle and thematic area. Requires a finalized or reviewed assessment whose post-test and practical results each meet the applicable active passing rule configured by the Super Admin (the pre-test is informational and never blocks eligibility), plus satisfied prerequisites and no existing active certificate. Assessment finalization already attempts issuance automatically; use this endpoint to verify eligibility before a manual retry through POST /api/v1/certificates. Returns 422 NO_ACTIVE_PASSING_RULE when no applicable rule is configured.
       tags:
         - Certificates
       parameters:
@@ -7519,7 +7764,7 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
     post:
       summary: Issue certificate
-      description: Issues a certificate for an eligible mentee upon verifying theory and practical assessment passes. Generates and stores the certificate PDF document.
+      description: Issues a certificate for an eligible mentee after verifying post-test and practical assessment passes against the applicable active passing rule (pre-test is informational). Certificates are also attempted automatically when an assessment is finalized; this endpoint remains the authorized manual issuance and recovery path — use it to retry after a technical issuance failure or to reissue (version increment) when an active certificate already exists. Generates and stores the certificate PDF document.
       tags:
         - Certificates
       security:
@@ -7661,7 +7906,10 @@ paths:
       summary: Upload a file
       description: >
         Upload a PDF, PPT, PPTX, audio, or video file using multipart/form-data.
-        The file is validated by its signature and size limit. To create a
+        The file is validated by its signature and size limit. Files are stored
+        through the configured storage provider (local, S3, or Cloudinary);
+        when Cloudinary is configured the effective limit is
+        CLOUDINARY_MAX_FILE_SIZE_MB. To create a
         learning material, use the returned file ID in POST /api/v1/resources
         and provide the category and optional learning module association.
       tags:
@@ -7856,7 +8104,7 @@ paths:
   /api/v1/resources:
     get:
       summary: List learning resources
-      description: Retrieves resources with category and examination-stage filters. System Admin can view all resources; Facility Admin is scoped to thematic areas in their facility; Mentors require an active thematic-area assignment and a published, authorized module. Mentors need the separate answer-key permission for ANSWER_KEY. Mentees can view only individually assigned resources, excluding FACILITATOR_GUIDE and ANSWER_KEY.
+      description: Retrieves resources with category and examination-stage filters. Participant Manuals and Facilitator Guides are thematic-area resources and can be filtered by thematic_area_id without a module_id. PowerPoint Presentations are module-specific resources. Practical assessment checklists are managed through the Practical Checklist CSV Import API, not as learning resources. Mentors need an active thematic-area assignment; module-specific resources additionally require a published, authorized module. Mentees can access Participant Manuals with an active thematic-area assignment and assigned module-specific resources, but cannot access Facilitator Guides or Answer Keys.
       tags:
         - Resources
       security:
@@ -7897,14 +8145,8 @@ paths:
           name: category
           schema:
             type: string
-            enum: [PARTICIPANT_MANUAL, POWERPOINT_PRESENTATION, FACILITATOR_GUIDE, EXAMINATION, ANSWER_KEY]
+            enum: [PARTICIPANT_MANUAL, POWERPOINT_PRESENTATION, FACILITATOR_GUIDE]
           description: Filter by material category
-        - in: query
-          name: examination_stage
-          schema:
-            type: string
-            enum: [PRETEST, POST_TEST]
-          description: Filter examination resources by stage; use with category=EXAMINATION
       responses:
         '200':
           description: Paginated resource list
@@ -7932,7 +8174,7 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
     post:
       summary: Create a learning resource
-      description: Creates a Resource referencing an existing Upload. Category, thematic_area_id, module_id, and file_id are required. Only System Admin can create resources. When category is EXAMINATION, examination_stage is required; for every other category, omit it.
+      description: Creates a Resource referencing an existing Upload, or a VIDEO Resource using an external HTTP(S) video URL such as YouTube. VIDEO resources can use either source; file_id is optional when url is supplied. Only System Admin can create resources. Participant Manuals and Facilitator Guides belong to a thematic area and omit module_id; PowerPoint Presentations remain module-specific. Practical assessment checklists must use the Practical Checklist CSV Import API and are not learning resources. Use PATCH to replace the current thematic-area manual or guide instead of creating duplicates.
       tags:
         - Resources
       security:
@@ -7952,7 +8194,6 @@ paths:
                   category: PARTICIPANT_MANUAL
                   is_required: true
                   thematic_area_id: 1
-                  module_id: 2
                   file_id: 15
               powerpointPresentation:
                 summary: PowerPoint Presentation
@@ -7972,40 +8213,17 @@ paths:
                   category: FACILITATOR_GUIDE
                   is_required: false
                   thematic_area_id: 1
-                  module_id: 2
                   file_id: 17
-              examinationPretest:
-                summary: Examination Pretest
+              youtubeVideo:
+                summary: VIDEO resource using YouTube
                 value:
-                  title: Neonatal Resuscitation Pretest
-                  type: pdf
-                  category: EXAMINATION
-                  examination_stage: PRETEST
-                  is_required: true
-                  thematic_area_id: 1
-                  module_id: 2
-                  file_id: 18
-              examinationPostTest:
-                summary: Examination Post-test
-                value:
-                  title: Neonatal Resuscitation Post-test
-                  type: pdf
-                  category: EXAMINATION
-                  examination_stage: POST_TEST
-                  is_required: true
-                  thematic_area_id: 1
-                  module_id: 2
-                  file_id: 19
-              answerKey:
-                summary: Answer Key
-                value:
-                  title: Neonatal Resuscitation Answer Key
-                  type: pdf
-                  category: ANSWER_KEY
+                  title: Neonatal Resuscitation Demonstration
+                  type: video
+                  category: POWERPOINT_PRESENTATION
                   is_required: false
                   thematic_area_id: 1
                   module_id: 2
-                  file_id: 20
+                  url: https://www.youtube.com/watch?v=dQw4w9WgXcQ
       responses:
         '201':
           description: Resource created successfully
@@ -8013,6 +8231,22 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ResourceResponse'
+              examples:
+                youtubeVideo:
+                  summary: Created VIDEO resource using YouTube
+                  value:
+                    success: true
+                    data:
+                      id: 21
+                      title: Neonatal Resuscitation Demonstration
+                      type: video
+                      moduleId: 2
+                      module_id: 2
+                      fileId: null
+                      file_id: null
+                      url: https://www.youtube.com/watch?v=dQw4w9WgXcQ
+                      category: POWERPOINT_PRESENTATION
+                      file: null
         '400':
           description: Validation error or MIME type mismatch
           content:
@@ -8041,7 +8275,7 @@ paths:
   /api/v1/resources/{id}:
     get:
       summary: Get learning resource details
-      description: Retrieves Resource metadata and associated file details. Facility Admin reads are facility-scoped; mentors require active thematic-area assignment and published/authorized modules; ANSWER_KEY additionally requires the separate answer-key permission; mentees require an active ResourceAssignment and cannot access FACILITATOR_GUIDE or ANSWER_KEY.
+      description: Retrieves Resource metadata and associated file details. Facility Admin reads are facility-scoped; mentors need an active thematic-area assignment for Participant Manuals and Facilitator Guides, and an authorized published module for PowerPoint Presentations. Mentees can access Participant Manuals with an active thematic-area assignment and assigned module-specific resources, but cannot access Facilitator Guides.
       tags:
         - Resources
       security:
@@ -8081,7 +8315,7 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
     patch:
       summary: Update a learning resource
-      description: Updates resource metadata, material category, examination stage, or required status. EXAMINATION requires examination_stage; other categories must omit or clear it.
+      description: Updates resource metadata, material category, or required status. Participant Manuals and Facilitator Guides remain thematic-area resources; PowerPoint Presentations remain module-specific. Practical assessment checklists are not learning resources.
       tags:
         - Resources
       security:
@@ -8323,7 +8557,7 @@ paths:
   /api/v1/learning/my/resources:
     get:
       summary: List my active resource assignments
-      description: Returns only individually assigned resources whose assignments remain active and whose modules remain published and authorized. Mentors access all resource categories (including Answer Keys) automatically via active thematic-area assignments. Mentees do not need a separate permission and remain restricted to assigned materials.
+      description: Returns active individually assigned resources and Participant Manuals available through active thematic-area assignments. Facilitator Guides remain restricted to authorized non-mentee users.
       tags:
         - Mentee Resource Access
       security:
@@ -8382,14 +8616,83 @@ paths:
           schema:
             type: integer
             minimum: 1
+        - in: header
+          name: Range
+          required: false
+          schema:
+            type: string
+          description: Single byte range (bounded, open-ended, or suffix). Malformed and multipart ranges return 400.
       responses:
         '200':
-          description: Binary resource content
+          description: Full binary resource content when Range is absent.
+          headers:
+            Accept-Ranges:
+              description: Indicates byte-range support.
+              schema:
+                type: string
+                example: bytes
+            Content-Length:
+              description: Number of bytes in the full response.
+              schema:
+                type: integer
+                format: int64
           content:
             application/octet-stream:
               schema:
                 type: string
                 format: binary
+        '206':
+          description: Requested byte range of the resource.
+          headers:
+            Accept-Ranges:
+              description: Indicates byte-range support.
+              schema:
+                type: string
+                example: bytes
+            Content-Range:
+              description: Byte interval and total resource size.
+              schema:
+                type: string
+                example: bytes 0-1048575/104857600
+            Content-Length:
+              description: Number of bytes in this partial response.
+              schema:
+                type: integer
+                format: int64
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '400':
+          description: Malformed or unsupported multipart Range request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '416':
+          description: No bytes in the requested range are satisfiable.
+          headers:
+            Accept-Ranges:
+              description: Indicates byte-range support.
+              schema:
+                type: string
+                example: bytes
+            Content-Range:
+              description: Current resource size for an unsatisfiable range.
+              schema:
+                type: string
+                example: bytes */104857600
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '502':
+          description: The configured storage provider did not return a valid partial response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -8411,6 +8714,13 @@ paths:
           schema:
             type: integer
             minimum: 1
+        - in: query
+          name: cycle_id
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+          description: Active mentorship cycle used to validate the mentee's resource assignment and completion context.
       responses:
         '200':
           description: Resource assignment completed
@@ -8442,14 +8752,83 @@ paths:
             type: integer
             minimum: 1
           description: Resource ID
+        - in: header
+          name: Range
+          required: false
+          schema:
+            type: string
+          description: Single byte range (bounded, open-ended, or suffix). Malformed and multipart ranges return 400.
       responses:
         '200':
-          description: Binary file stream
+          description: Full binary file stream when Range is absent.
+          headers:
+            Accept-Ranges:
+              description: Indicates byte-range support.
+              schema:
+                type: string
+                example: bytes
+            Content-Length:
+              description: Number of bytes in the full response.
+              schema:
+                type: integer
+                format: int64
           content:
             application/octet-stream:
               schema:
                 type: string
                 format: binary
+        '206':
+          description: Requested byte range of the file.
+          headers:
+            Accept-Ranges:
+              description: Indicates byte-range support.
+              schema:
+                type: string
+                example: bytes
+            Content-Range:
+              description: Byte interval and total file size.
+              schema:
+                type: string
+                example: bytes 0-1048575/104857600
+            Content-Length:
+              description: Number of bytes in this partial response.
+              schema:
+                type: integer
+                format: int64
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '400':
+          description: Malformed or unsupported multipart Range request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '416':
+          description: No bytes in the requested range are satisfiable.
+          headers:
+            Accept-Ranges:
+              description: Indicates byte-range support.
+              schema:
+                type: string
+                example: bytes
+            Content-Range:
+              description: Current file size for an unsatisfiable range.
+              schema:
+                type: string
+                example: bytes */104857600
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '502':
+          description: The configured storage provider did not return a valid partial response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '401':
           description: Unauthorized
           content:

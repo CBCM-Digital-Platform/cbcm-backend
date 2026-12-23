@@ -1,6 +1,6 @@
 // src/services/assignments.service.js
 // Assignment service for managing mentor-mentee assignments
-const { Assignment, User, Facility, MentorshipCycle, ThematicArea, CycleFacility, CycleThematicArea, sequelize } = require('../models');
+const { Assignment, User, Facility, MentorshipCycle, ThematicArea, CycleFacility, CycleThematicArea, ClinicalEncounter, sequelize } = require('../models');
 const AppError = require('../errors/app-error');
 const { canAccessFacility, canAccessUser } = require('../constants/roles.constants');
 const AssignmentStatus = require('../enums/assignment-status.enum');
@@ -183,6 +183,10 @@ async function createAssignment(payload, actor) {
 		eventKey: `assignment:${assignment.id}:created`,
 		referenceType: 'assignment',
 		referenceId: assignment.id,
+		menteeId: assignment.mentee_id,
+		assignmentId: assignment.id,
+		thematicAreaId: assignment.thematic_area_id,
+		cycleId: assignment.cycle_id,
 		userIds: [assignment.mentor_id, assignment.mentee_id],
 		facilityIds: [assignment.facility_id],
 	});
@@ -225,6 +229,10 @@ async function updateAssignment(id, payload, actor) {
 		eventKey: `assignment:${id}:updated:${updated.updated_at || Date.now()}`,
 		referenceType: 'assignment',
 		referenceId: id,
+		menteeId: updated.mentee_id,
+		assignmentId: updated.id,
+		thematicAreaId: updated.thematic_area_id,
+		cycleId: updated.cycle_id,
 		userIds: [updated.mentor_id, updated.mentee_id],
 		facilityIds: [updated.facility_id],
 	});
@@ -264,6 +272,10 @@ async function updateAssignmentStatus(id, newStatus, actor) {
 		eventKey: `assignment:${id}:status:${newStatus}`,
 		referenceType: 'assignment',
 		referenceId: id,
+		menteeId: updated.mentee_id,
+		assignmentId: updated.id,
+		thematicAreaId: updated.thematic_area_id,
+		cycleId: updated.cycle_id,
 		userIds: [updated.mentor_id, updated.mentee_id],
 		facilityIds: [updated.facility_id],
 	});
@@ -290,10 +302,33 @@ async function unassignAssignment(id, actor) {
 		eventKey: `assignment:${id}:status:cancelled`,
 		referenceType: 'assignment',
 		referenceId: id,
+		menteeId: updated.mentee_id,
+		assignmentId: updated.id,
+		thematicAreaId: updated.thematic_area_id,
+		cycleId: updated.cycle_id,
 		userIds: [updated.mentor_id, updated.mentee_id],
 		facilityIds: [updated.facility_id],
 	});
 	return toAssignmentResponse(updated);
+}
+
+async function deleteAssignment(id, actor) {
+	const assignment = await repository.findById(id);
+	if (!assignment) throw new AppError('Assignment was not found.', 404, 'ASSIGNMENT_NOT_FOUND');
+
+	// Enforce facility scope for Facility Admin
+	if (actor && actor.role === 'facility_admin' && !canAccessFacility(actor, assignment.facility_id)) {
+		throw new AppError('You do not have permission to delete this assignment.', 403, 'FORBIDDEN');
+	}
+
+	// Assignments referenced by clinical encounters must be cancelled, not deleted
+	const encounterCount = await ClinicalEncounter.count({ where: { assignment_id: id } });
+	if (encounterCount > 0) {
+		throw new AppError('Cannot delete assignment: it has recorded clinical encounters. Unassign it instead.', 409, 'ASSIGNMENT_IN_USE');
+	}
+
+	await sequelize.transaction((transaction) => repository.destroy(id, { transaction }));
+	return { id: Number(id), deleted: true };
 }
 
 async function getMenteeAssignments(menteeId, actor) {
@@ -342,6 +377,7 @@ module.exports = {
 	updateAssignment,
 	updateAssignmentStatus,
 	unassignAssignment,
+	deleteAssignment,
 	getMenteeAssignments,
 	getMentorAssignments,
 	toAssignmentResponse,

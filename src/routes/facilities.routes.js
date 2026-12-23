@@ -73,4 +73,71 @@ router.patch(
 	controller.update
 );
 
+/**
+ * @openapi
+ * /api/v1/facilities/{id}:
+ *   delete:
+ *     summary: Delete a facility
+ *     description: System Admin only. Permanently deletes a facility. Facilities referenced by users, mentorship cycle links, or mentor-mentee assignments cannot be deleted and must have those references removed first.
+ *     tags: [Facilities]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: integer, minimum: 1 }
+ *     responses:
+ *       200:
+ *         description: Facility deleted
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success: { type: boolean }
+ *                 data:
+ *                   type: object
+ *                   properties:
+ *                     id: { type: integer }
+ *                     deleted: { type: boolean }
+ *       400:
+ *         description: Invalid facility ID
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/ErrorResponse'
+ *       401:
+ *         description: Authentication required
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/ErrorResponse'
+ *       403:
+ *         description: System Admin role required
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/ErrorResponse'
+ *       404:
+ *         description: Facility not found
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/ErrorResponse'
+ *       409:
+ *         description: Facility is referenced by users, cycle links, or assignments
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/ErrorResponse'
+ */
+router.delete(
+	'/:id',
+	requireRole(ADMIN_ROLES),
+	facilityIdValidation,
+	validateRequest,
+	controller.remove
+);
+
 module.exports = router;

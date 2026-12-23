@@ -1,7 +1,5 @@
 const service = require('../services/learning.service');
-const AppError = require('../errors/app-error');
 const moduleDto = require('../dtos/response/module.response.dto');
-const quizDto = require('../dtos/response/quiz-result.response.dto');
 const learningMapper = require('../mappers/learning.mapper');
 const validator = require('../validators/learning.validator');
 
@@ -9,13 +7,6 @@ const cycleIdFromQuery = (query = {}) => {
 	const value = query.cycleId ?? query.cycle_id;
 	return value == null ? undefined : validator.parseId(value, 'cycleId');
 };
-const stageFromQuery = (query = {}) => {
-	const value = query.assessmentStage ?? query.assessment_stage;
-	if (value == null) return undefined;
-	if (!['PRETEST', 'POST_TEST'].includes(value)) throw new AppError('assessmentStage must be PRETEST or POST_TEST.', 400, 'VALIDATION_ERROR');
-	return value;
-};
-
 const asyncHandler = (handler) => (req, res, next) => {
 	Promise.resolve(handler(req, res, next)).catch(next);
 };
@@ -68,15 +59,21 @@ module.exports = {
 	assignModuleToMentee: asyncHandler(async (req, res) => {
 		const progress = await service.assignModuleToMentee({
 			moduleId: req.params.moduleId,
-			menteeId: req.learningInput.menteeId,
+			menteeId: req.params.menteeId,
+			cycleId: null,
 			actor: req.user,
 		});
 		return res.status(201).json({ success: true, data: learningMapper.toProgress(progress) });
+	}),
+	listModuleMentees: asyncHandler(async (req, res) => {
+		const records = await service.listModuleMentees({ moduleId: req.params.moduleId, actor: req.user });
+		return res.json({ success: true, data: records.map(learningMapper.toProgress) });
 	}),
 	revokeModuleAssignment: asyncHandler(async (req, res) => {
 		const result = await service.revokeModuleAssignment({
 			moduleId: req.params.moduleId,
 			menteeId: req.params.menteeId,
+			cycleId: req.query.cycleId == null ? undefined : validator.parseId(req.query.cycleId, 'cycleId'),
 			actor: req.user,
 		});
 		return res.json({ success: true, data: result });
@@ -108,113 +105,5 @@ module.exports = {
 			cycleId: cycleIdFromQuery(req.query),
 		});
 		return res.json({ success: true, data: learningMapper.toProgress(progress) });
-	}),
-	getQuizByModule: asyncHandler(async (req, res) => {
-		const quiz = await service.getQuizByModule(req.params.moduleId, req.user.id, cycleIdFromQuery(req.query), stageFromQuery(req.query));
-		return res.json({ success: true, data: quiz });
-	}),
-	getQuizByThematicArea: asyncHandler(async (req, res) => {
-		const quiz = await service.getQuizByThematicArea(req.params.thematicAreaId, req.user, cycleIdFromQuery(req.query), stageFromQuery(req.query));
-		return res.json({ success: true, data: quiz });
-	}),
-	getQuizByModuleForViewer: asyncHandler(async (req, res) => {
-		const cycleId = String(req.user.role).toLowerCase() === 'mentee'
-			? cycleIdFromQuery(req.query)
-			: undefined;
-		const quiz = await service.getQuizByModuleForViewer(req.params.moduleId, req.user, cycleId, stageFromQuery(req.query));
-		return res.json({ success: true, data: quiz });
-	}),
-	getQuiz: asyncHandler(async (req, res) => {
-		const quiz = await service.getQuiz(req.params.quizId, req.user.id, cycleIdFromQuery(req.query), stageFromQuery(req.query));
-		return res.json({ success: true, data: quiz });
-	}),
-	startQuizAttempt: asyncHandler(async (req, res) => {
-		const attempt = await service.startQuizAttempt({
-			quizId: req.params.quizId,
-			menteeId: req.user.id,
-			cycleId: cycleIdFromQuery(req.query),
-			assessmentStage: stageFromQuery(req.query),
-		});
-		return res.status(201).json({ success: true, data: attempt });
-	}),
-	submitQuiz: asyncHandler(async (req, res) => {
-		const result = await service.submitQuiz({
-			quizId: req.params.quizId,
-			menteeId: req.user.id,
-			answers: req.learningInput.answers,
-			cycleId: cycleIdFromQuery(req.query),
-			assessmentStage: stageFromQuery(req.query),
-		});
-		return res.json({ success: true, data: quizDto.toQuizResult(result) });
-	}),
-	getQuizResults: asyncHandler(async (req, res) => {
-		const results = await service.getQuizResults({ quizId: req.params.quizId, menteeId: req.user.id });
-		return res.json({ success: true, data: results });
-	}),
-	getQuizAttempts: asyncHandler(async (req, res) => {
-		const attempts = await service.listQuizAttempts({ quizId: req.params.quizId, menteeId: req.user.id });
-		return res.json({ success: true, data: attempts });
-	}),
-	createQuiz: asyncHandler(async (req, res) => {
-		const quiz = await service.createQuiz({
-			moduleId: req.params.moduleId,
-			createdBy: req.user.id,
-			actor: req.user,
-			...req.learningInput,
-		});
-		return res.status(201).json({ success: true, data: quiz });
-	}),
-	createThematicAreaQuiz: asyncHandler(async (req, res) => {
-		const quiz = await service.createThematicAreaQuiz({
-			thematicAreaId: req.params.thematicAreaId,
-			createdBy: req.user.id,
-			actor: req.user,
-			...req.learningInput,
-		});
-		return res.status(201).json({ success: true, data: quiz });
-	}),
-	updateQuiz: asyncHandler(async (req, res) => {
-		const quiz = await service.updateQuiz(req.params.quizId, req.learningInput, req.user);
-		return res.json({ success: true, data: quiz });
-	}),
-	listQuizQuestions: asyncHandler(async (req, res) => res.json({
-		success: true,
-		data: await service.listQuizQuestions(req.params.quizId, req.user),
-	})),
-	createQuizQuestion: asyncHandler(async (req, res) => res.status(201).json({
-		success: true,
-		data: await service.createQuizQuestion(req.params.quizId, req.learningInput, req.user),
-	})),
-	updateQuizQuestion: asyncHandler(async (req, res) => res.json({
-		success: true,
-		data: await service.updateQuizQuestion(req.params.quizId, req.params.questionId, req.learningInput, req.user),
-	})),
-	deleteQuizQuestion: asyncHandler(async (req, res) => {
-		await service.deleteQuizQuestion(req.params.quizId, req.params.questionId, req.user);
-		return res.json({ success: true, data: { deleted: true } });
-	}),
-	createQuestionOption: asyncHandler(async (req, res) => res.status(201).json({
-		success: true,
-		data: await service.createQuestionOption(req.params.questionId, req.learningInput, req.user),
-	})),
-	updateQuestionOption: asyncHandler(async (req, res) => res.json({
-		success: true,
-		data: await service.updateQuestionOption(req.params.questionId, req.params.optionId, req.learningInput, req.user),
-	})),
-	deleteQuestionOption: asyncHandler(async (req, res) => {
-		await service.deleteQuestionOption(req.params.questionId, req.params.optionId, req.user);
-		return res.json({ success: true, data: { deleted: true } });
-	}),
-	getQuizAnswerKey: asyncHandler(async (req, res) => {
-		const answerKey = await service.getQuizAnswerKey({ quizId: req.params.quizId, actor: req.user });
-		return res.json({ success: true, data: answerKey });
-	}),
-	startAnswerKeyApplication: asyncHandler(async (req, res) => {
-		const application = await require('../services/quiz-answer-key.service').start({ resourceId: req.params.resourceId, actor: req.user });
-		return res.status(201).json({ success: true, data: application });
-	}),
-	extractAnswerKeyApplication: asyncHandler(async (req, res) => {
-		const application = await require('../services/quiz-answer-key.service').extract({ applicationId: req.params.applicationId, actor: req.user });
-		return res.json({ success: true, data: application });
 	}),
 };

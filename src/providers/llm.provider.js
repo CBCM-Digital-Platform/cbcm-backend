@@ -1,6 +1,8 @@
 const { GoogleGenAI } = require('@google/genai');
 const AppError = require('../errors/app-error');
 const { geminiConfig } = require('../config/gemini.config');
+const { isOpenRouterChatEnabled } = require('../config/openrouter.config');
+const { getOpenRouterChatProvider } = require('./openrouter-chat.provider');
 
 const DEFAULT_TIMEOUT_MS = 60000;
 const DEFAULT_MAX_RETRIES = 2;
@@ -150,7 +152,21 @@ function createLlmProvider(options = {}) {
 		}
 	}
 
+	function chatProviderName() {
+		return isOpenRouterChatEnabled() ? 'openrouter' : 'gemini';
+	}
+
+	function generationModels() {
+		if (isOpenRouterChatEnabled()) {
+			return getOpenRouterChatProvider().generationModels();
+		}
+		return [config.model];
+	}
+
 	async function generateContent({ contents, model, generationConfig = {} } = {}) {
+		if (isOpenRouterChatEnabled()) {
+			return getOpenRouterChatProvider().generateContent({ contents, model, generationConfig });
+		}
 		assertConfigured();
 		const targetModel = model || config.model;
 		const response = await callWithRetry(
@@ -217,6 +233,8 @@ function createLlmProvider(options = {}) {
 		generateContent,
 		embedContent,
 		isConfigured: () => Boolean(config.apiKey),
+		chatProviderName,
+		generationModels,
 	};
 }
 

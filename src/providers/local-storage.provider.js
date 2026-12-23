@@ -4,6 +4,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const AppError = require('../errors/app-error');
 const env = require('../config/env');
+const { resolveByteRange } = require('../utils/http-range.util');
 
 const MIME_EXTENSIONS = Object.freeze({
 	'application/pdf': '.pdf',
@@ -80,17 +81,22 @@ function createLocalStorageProvider({ rootDirectory } = {}) {
 		throw new AppError('Unable to store the uploaded file.', 500, 'STORAGE_ERROR');
 	}
 
-	async function open(storageKey) {
+	async function open(storageKey, { range } = {}) {
 		const destination = resolveStoredPath(storageKey);
 		try {
 			const stats = await fs.stat(destination);
 			if (!stats.isFile()) {
 				throw new AppError('The requested file was not found.', 404, 'FILE_NOT_FOUND');
 			}
+			const resolvedRange = resolveByteRange(range, stats.size);
 			return {
 				storageKey,
-				sizeBytes: stats.size,
-				stream: createReadStream(destination),
+				sizeBytes: resolvedRange?.sizeBytes ?? stats.size,
+				totalSizeBytes: stats.size,
+				range: resolvedRange,
+				stream: createReadStream(destination, resolvedRange
+					? { start: resolvedRange.start, end: resolvedRange.end }
+					: undefined),
 			};
 		} catch (error) {
 			if (error instanceof AppError) throw error;

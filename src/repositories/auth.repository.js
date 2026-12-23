@@ -109,6 +109,18 @@ async function findUserPreferencesByUserId(userId) {
   return UserPreference.findOne({ where: { user_id: userId } });
 }
 
+async function findActiveFacilityAdmin({ facilityId, excludeUserId = null }) {
+  return User.findOne({
+    where: {
+      role: 'facility_admin',
+      facility_id: facilityId,
+      status: 'active',
+      ...(excludeUserId ? { id: { [Op.ne]: excludeUserId } } : {}),
+    },
+    attributes: ['id', 'full_name', 'email'],
+  });
+}
+
 module.exports = {
   findUserByEmail,
   findUserById,
@@ -124,4 +136,5 @@ module.exports = {
   invalidatePasswordResetTokens,
   markPasswordResetTokenUsed,
   findUserPreferencesByUserId,
+  findActiveFacilityAdmin,
 };

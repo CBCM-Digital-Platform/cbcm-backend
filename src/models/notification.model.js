@@ -8,5 +8,9 @@ module.exports = (sequelize, DataTypes) => sequelize.define('Notification', {
 	is_read: { type: DataTypes.BOOLEAN },
 	reference_type: { type: DataTypes.STRING },
 	reference_id: { type: DataTypes.INTEGER },
+	mentee_id: { type: DataTypes.INTEGER },
+	assignment_id: { type: DataTypes.INTEGER },
+	thematic_area_id: { type: DataTypes.INTEGER },
+	cycle_id: { type: DataTypes.INTEGER },
 	created_at: { type: DataTypes.DATE },
 }, { tableName: 'notifications', timestamps: true, createdAt: 'created_at', updatedAt: false });

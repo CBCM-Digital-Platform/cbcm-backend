@@ -1,6 +1,15 @@
 const AppError = require('../errors/app-error');
+const env = require('../config/env');
 const { hasAnyRole, FACILITY_MANAGEMENT_ROLES } = require('../constants/roles.constants');
 const { geminiConfig, isGeminiConfigured, isUserContextSharingEnabled } = require('../config/gemini.config');
+const {
+	isOpenRouterChatEnabled,
+	isOpenRouterConfigured,
+	isVerifierConfigured,
+	openrouterConfig,
+} = require('../config/openrouter.config');
+const { getLlmProvider } = require('../providers/llm.provider');
+const verificationService = require('./ai-answer-verification.service');
 const Role = require('../enums/role.enum');
 const repository = require('../repositories/ai-assistant.repository');
 const usageService = require('./ai-usage.service');
@@ -135,13 +144,35 @@ async function submitFeedback({ user, messageId, rating, comment }) {
 }
 
 async function getStatus() {
+	const chatViaOpenRouter = isOpenRouterChatEnabled();
+	const chatConfigured = chatViaOpenRouter ? isOpenRouterConfigured() : isGeminiConfigured();
+	let chatModels = [];
+	if (chatViaOpenRouter && isOpenRouterConfigured()) {
+		try {
+			chatModels = getLlmProvider().generationModels();
+		} catch {
+			chatModels = [];
+		}
+	}
 	return {
-		configured: isGeminiConfigured(),
-		model: geminiConfig.model,
+		configured: Boolean(isGeminiConfigured() && chatConfigured),
+		ready: Boolean(isGeminiConfigured() && chatConfigured),
+		chatProvider: chatViaOpenRouter ? 'openrouter' : 'gemini',
+		chatModels,
+		configuredModelCount: chatViaOpenRouter ? chatModels.length : 1,
+		embeddingProvider: 'gemini',
 		embeddingModel: geminiConfig.embeddingModel,
 		embeddingDimensions: geminiConfig.embeddingDimensions,
+		model: chatViaOpenRouter ? (chatModels[0] || null) : geminiConfig.model,
+		answerVerification: {
+			enabled: env.AI_ANSWER_VERIFICATION_ENABLED === true,
+			verifierConfigured: isVerifierConfigured(),
+			verifierModel: openrouterConfig.verifierModel || null,
+			active: verificationService.isVerificationActive(),
+		},
 		privacyGate: {
 			userContextSharing: isUserContextSharingEnabled(),
+			openRouterDataSharingApproved: openrouterConfig.dataSharingApproved,
 		},
 	};
 }

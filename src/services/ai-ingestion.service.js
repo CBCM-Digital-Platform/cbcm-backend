@@ -1,3 +1,4 @@
+const crypto = require('node:crypto');
 const pdfParse = require('pdf-parse');
 const mammoth = require('mammoth');
 const { sequelize } = require('../models');
@@ -10,6 +11,28 @@ const { chunkText } = require('../utils/text-chunker.util');
 
 const EMBEDDING_BATCH_SIZE = 32;
 const DOCX_MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+const TEXT_MIME = 'text/plain';
+
+// MIME types that can produce searchable text. Everything else — audio,
+// video, presentations, archives — is recorded as `skipped` rather than
+// failing or pretending to be indexed.
+const INDEXABLE_MIME_TYPES = new Set([
+	'application/pdf',
+	DOCX_MIME,
+	TEXT_MIME,
+]);
+
+function normalizeMimeType(mimeType) {
+	return String(mimeType || '').split(';')[0].trim().toLowerCase();
+}
+
+function isIndexableMimeType(mimeType) {
+	return INDEXABLE_MIME_TYPES.has(normalizeMimeType(mimeType));
+}
+
+function hashExtractedText(text) {
+	return crypto.createHash('sha256').update(String(text), 'utf8').digest('hex');
+}
 
 async function streamToBuffer(stream) {
 	const chunks = [];
@@ -18,13 +41,17 @@ async function streamToBuffer(stream) {
 }
 
 async function extractTextFromBuffer({ buffer, mimeType }) {
-	if (mimeType === 'application/pdf') {
+	const mime = normalizeMimeType(mimeType);
+	if (mime === 'application/pdf') {
 		const result = await pdfParse(buffer);
 		return String(result?.text || '');
 	}
-	if (mimeType === DOCX_MIME) {
+	if (mime === DOCX_MIME) {
 		const result = await mammoth.extractRawText({ buffer });
 		return String(result?.value || '');
+	}
+	if (mime === TEXT_MIME) {
+		return buffer.toString('utf8');
 	}
 	throw new AppError(`Unsupported knowledge document type: ${mimeType}.`, 400, 'FILE_TYPE_UNSUPPORTED');
 }
@@ -34,7 +61,11 @@ async function loadDocumentFileBuffer(fileId) {
 	if (!file) {
 		throw new AppError('The document file was not found.', 404, 'FILE_NOT_FOUND');
 	}
-	const opened = await storage.getStorageProvider().open(file.storage_key);
+	const provider = storage.getStorageProviderForRecord(file);
+	const opened = await provider.open(file.storage_key, {
+		resourceType: file.cloudinary_resource_type ?? file.cloudinaryResourceType ?? null,
+		format: file.cloudinary_format ?? file.cloudinaryFormat ?? null,
+	});
 	const buffer = await streamToBuffer(opened.stream);
 	return { buffer, mimeType: file.mime_type, file };
 }
@@ -80,6 +111,18 @@ async function ingestDocument(documentId, { llm } = {}) {
 		throw new AppError('The document has no associated file.', 400, 'VALIDATION_ERROR');
 	}
 
+	// Non-indexable content (audio, video, presentations, unsupported types)
+	// is recorded as `skipped` — never as completed and never as silently
+	// failed — so administrators can see exactly what was not indexed and why.
+	const fileRecord = await models.UploadedFile.findByPk(fileId, { attributes: ['id', 'mime_type'] });
+	if (fileRecord && !isIndexableMimeType(fileRecord.mime_type)) {
+		const updated = await repository.updateDocument(documentId, {
+			processing_status: 'skipped',
+			processing_error: `Content type '${fileRecord.mime_type}' is not supported for AI indexing.`,
+		});
+		return { document: updated, chunksCreated: 0, skipped: true };
+	}
+
 	await repository.updateDocument(documentId, {
 		processing_status: 'processing',
 		processing_error: null,
@@ -90,6 +133,13 @@ async function ingestDocument(documentId, { llm } = {}) {
 		const text = await extractTextFromBuffer({ buffer, mimeType });
 		if (!text || !text.trim()) {
 			throw new AppError('No readable text could be extracted from the document.', 422, 'EXTRACTION_EMPTY');
+		}
+
+		// Idempotency: identical extracted content skips re-embedding entirely.
+		const contentHash = hashExtractedText(text);
+		if (document.content_hash === contentHash && document.processing_status === 'completed') {
+			const existingChunks = await repository.countChunksForDocument(documentId);
+			return { document, chunksCreated: existingChunks, unchanged: true };
 		}
 
 		const chunks = chunkText(text);
@@ -111,7 +161,12 @@ async function ingestDocument(documentId, { llm } = {}) {
 					page_number: chunk.pageNumber ?? null,
 					section_heading: chunk.sectionHeading ?? null,
 					token_count: chunk.content.split(/\s+/).length,
-					metadata: { extraction: mimeType === 'application/pdf' ? 'pdf-parse' : 'mammoth' },
+					metadata: {
+						extraction: normalizeMimeType(mimeType) === 'application/pdf'
+							? 'pdf-parse'
+							: (normalizeMimeType(mimeType) === TEXT_MIME ? 'plain-text' : 'mammoth'),
+						source_mime_type: mimeType,
+					},
 					embedding: embeddings[index],
 				})),
 				{ transaction }
@@ -121,6 +176,7 @@ async function ingestDocument(documentId, { llm } = {}) {
 		const updated = await repository.updateDocument(documentId, {
 			processing_status: 'completed',
 			processing_error: null,
+			content_hash: contentHash,
 		});
 		return {
 			document: updated,
@@ -140,5 +196,8 @@ module.exports = {
 	ingestDocument,
 	extractTextFromBuffer,
 	loadDocumentFileBuffer,
+	isIndexableMimeType,
+	hashExtractedText,
+	INDEXABLE_MIME_TYPES,
 	DOCX_MIME,
 };

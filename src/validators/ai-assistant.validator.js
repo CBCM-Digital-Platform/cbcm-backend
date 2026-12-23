@@ -99,8 +99,17 @@ const parseSearchQuery = (body = {}) => {
 	};
 };
 
+const parseBackfillRequest = (body = {}) => {
+	const payload = body && typeof body === 'object' ? body : {};
+	return {
+		limit: payload.limit === undefined ? undefined : Math.min(Math.max(parseId(payload.limit, 'limit'), 1), 200),
+		offset: payload.offset === undefined ? undefined : Math.max(parseId(payload.offset, 'offset'), 0),
+	};
+};
+
 module.exports = {
 	parseId,
+	parseBackfillRequest,
 	parseConversationCreate,
 	parseMessageCreate,
 	parseFeedback,
