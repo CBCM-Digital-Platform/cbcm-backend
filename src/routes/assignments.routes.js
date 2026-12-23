@@ -497,4 +497,65 @@ router.patch('/:id/status', requireRole(FACILITY_MANAGEMENT_ROLES), updateAssign
  */
 router.post('/:id/unassign', requireRole(FACILITY_MANAGEMENT_ROLES), assignmentIdValidation, validateRequest, controller.unassign);
 
+/**
+ * @openapi
+ * /api/v1/assignments/{id}:
+ *   delete:
+ *     summary: Delete an assignment
+ *     description: Permanently deletes an assignment that has no recorded clinical encounters. Assignments with encounters must be cancelled via POST /api/v1/assignments/{id}/unassign instead. System Admin can delete any assignment; Facility Admin can only delete within their facility.
+ *     tags: [Assignments]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: integer, minimum: 1 }
+ *     responses:
+ *       200:
+ *         description: Assignment deleted
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success: { type: boolean }
+ *                 data:
+ *                   type: object
+ *                   properties:
+ *                     id: { type: integer }
+ *                     deleted: { type: boolean }
+ *       400:
+ *         description: Invalid assignment ID
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/ErrorResponse'
+ *       401:
+ *         description: Authentication required
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/ErrorResponse'
+ *       403:
+ *         description: Administrator role required or facility scope violation
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/ErrorResponse'
+ *       404:
+ *         description: Assignment not found
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/ErrorResponse'
+ *       409:
+ *         description: Assignment has clinical encounters and must be unassigned instead
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/ErrorResponse'
+ */
+router.delete('/:id', requireRole(FACILITY_MANAGEMENT_ROLES), assignmentIdValidation, validateRequest, controller.remove);
+
 module.exports = router;

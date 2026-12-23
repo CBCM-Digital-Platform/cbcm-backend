@@ -1,5 +1,5 @@
 // src/repositories/facilities.repository.js
-const { Facility } = require('../models');
+const { Facility, User, CycleFacility, Assignment } = require('../models');
 
 function list({ where, limit, offset }) {
 	return Facility.findAndCountAll({
@@ -23,4 +23,20 @@ async function update(facility, values, transaction) {
 	return facility;
 }
 
-module.exports = { list, findById, create, update };
+function destroy(id, transaction) {
+	return Facility.destroy({ where: { id }, ...(transaction && { transaction }) });
+}
+
+function countUsers(facilityId) {
+	return User.count({ where: { facility_id: facilityId } });
+}
+
+function countCycleAssignments(facilityId) {
+	return CycleFacility.count({ where: { facility_id: facilityId } });
+}
+
+function countMentorAssignments(facilityId) {
+	return Assignment.count({ where: { facility_id: facilityId } });
+}
+
+module.exports = { list, findById, create, update, destroy, countUsers, countCycleAssignments, countMentorAssignments };

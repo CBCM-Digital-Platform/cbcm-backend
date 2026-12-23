@@ -1,6 +1,6 @@
 const { finalizeExpiredBatch } = require('../services/exam-attempts.service');
 
-const POLL_INTERVAL_MS = 5000;
+const POLL_INTERVAL_MS = Number(process.env.EXAM_EXPIRY_POLL_MS) || 5000;
 const BATCH_SIZE = 50;
 let timer = null;
 let running = false;

@@ -207,6 +207,7 @@ function findExpiredAttempts(now, transaction, limit = 50) {
 		transaction,
 		lock: transaction?.LOCK?.UPDATE,
 		skipLocked: true,
+		logging: false,
 	});
 }
 

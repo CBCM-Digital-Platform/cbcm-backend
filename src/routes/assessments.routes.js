@@ -246,7 +246,7 @@ router.delete('/:id', assessmentIdValidation, validateRequest, controller.delete
  * /api/v1/assessments/{id}/finalize:
  *   post:
  *     summary: Finalize an assessment
- *     description: Finalizes a draft or in-review assessment. Calculates aggregate score from pre-test scores.
+ *     description: Finalizes a draft or in-review assessment once every required component is complete — required checklist scores, prerequisites, a recorded post-test score, module-scoped practical completion (or a legacy practical result), and the applicable active passing rule. On success the assessment is finalized and certificate eligibility/issuance is attempted best-effort; a certificate failure is reported in certificate_issuance without failing finalization, and admins can retry via POST /api/v1/certificates.
  *     tags: [Assessments]
  *     security:
  *       - bearerAuth: []
@@ -266,6 +266,8 @@ router.delete('/:id', assessmentIdValidation, validateRequest, controller.delete
  *         description: Authorization failed
  *       404:
  *         description: Assessment not found
+ *       422:
+ *         description: No active passing rule configured for the assessment scope
  */
 router.post('/:id/finalize', assessmentIdValidation, validateRequest, controller.finalize);
 
@@ -566,7 +568,7 @@ router.get('/:id/practical-checklist', practicalChecklistQueryValidation, valida
  * /api/v1/assessments/{id}/practical-evaluation:
  *   post:
  *     summary: Submit practical checklist evaluation
- *     description: The assigned mentor evaluates the mentee against a published practical checklist for the assessment's thematic area. When the checklist is scoped to a learning module, module_id is required and must match the checklist's module; the mentee must also hold an active learning-module assignment for that module in the assessment's cycle and the mentor must have module access. Module-less legacy checklists reject an explicit module_id and skip module authorization. Item ratings use the five-value scale EXCELLENT/VERY_GOOD/GOOD/SATISFACTORY/POOR which the backend maps to 5/4/3/2/1 points — clients never submit official scores or percentages (a client-supplied score is ignored when a rating is present). For module-scoped checklists, submitting requires a rating on every required item. Each evaluation is stored as an independent per-module practical result (assessment_practical_results) keyed by module and procedure with total_earned_points, maximum_possible_points and practical_percentage, plus per-item rows in assessment_practical_item_results that snapshot the checklist version; evaluating one module never overwrites another module's result. The assessment-level practical_* fields mirror the most recent evaluation for backward compatibility. Set submit=true to finalize the evaluation; all required items must then have a response. An optional overall practical_score (1-5) records the mentor's rating and is evaluated against the active passing rule's practical threshold. Saving with submit=false stores a draft result that can be updated until submitted; a draft save cannot overwrite a submitted evaluation.
+ *     description: The assigned mentor evaluates the mentee against a published practical checklist for the assessment's thematic area. When the checklist is scoped to a learning module, module_id is required and must match the checklist's module; the mentee must also hold an active learning-module assignment for that module in the assessment's cycle and the mentor must have module access. Module-less legacy checklists reject an explicit module_id and skip module authorization. Item ratings use the five-value scale EXCELLENT/VERY_GOOD/GOOD/SATISFACTORY/POOR which the backend maps to 5/4/3/2/1 points — clients never submit official scores or percentages (a client-supplied score is ignored when a rating is present). For module-scoped checklists, submitting requires a rating on every required item. Each evaluation is stored as an independent per-module practical result (assessment_practical_results) keyed by module and procedure with total_earned_points, maximum_possible_points and practical_percentage, plus per-item rows in assessment_practical_item_results that snapshot the checklist version; evaluating one module never overwrites another module's result. The assessment-level practical_* fields mirror the most recent evaluation for backward compatibility. Set submit=true to finalize the evaluation; all required items must then have a response. An optional overall practical_score (1-5) records the mentor's rating and is evaluated against the active passing rule's practical threshold. Saving with submit=false stores a draft result that can be updated until submitted; a draft save cannot overwrite a submitted evaluation. A successful submit=true also transitions the assessment from draft to in_review (an in_review assessment stays in_review); it never finalizes the assessment directly.
  *     tags: [Assessments]
  *     security:
  *       - bearerAuth: []

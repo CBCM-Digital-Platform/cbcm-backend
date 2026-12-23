@@ -9,11 +9,19 @@ const validator = require('../../src/validators/assessments.validator');
 const service = require('../../src/services/assessments.service');
 const repository = require('../../src/repositories/assessments.repository');
 const assignmentsRepository = require('../../src/repositories/assignments.repository');
+const learningRepository = require('../../src/repositories/learning.repository');
 const progressService = require('../../src/services/progress.service');
 const passingRulesService = require('../../src/services/assessment-passing-rules.service');
+<<<<<<< HEAD
 const learningRepository = require('../../src/repositories/learning.repository');
 const notificationService = require('../../src/services/notifications.service');
+=======
+const certificatesService = require('../../src/services/certificates.service');
+>>>>>>> d2fcc75724bf73d54ea5d5b8f69d3b538e4db94f
 const AssessmentStatus = require('../../src/enums/assessment-status.enum');
+
+const defaultCertificateIssuance = async () => ({ status: 'not_eligible', issued: false, eligible: false });
+certificatesService.issueCertificateForAssessment = defaultCertificateIssuance;
 
 function stubActivePassingRule(rule = { id: 1, cycle_id: null, thematic_area_id: null, pre_test_threshold: 70, post_test_threshold: 80, practical_threshold: 3, is_active: true }) {
 	const original = passingRulesService.getActivePassingRule;
@@ -23,6 +31,7 @@ function stubActivePassingRule(rule = { id: 1, cycle_id: null, thematic_area_id:
 const models = require('../../src/models');
 const { Assignment } = models;
 
+<<<<<<< HEAD
 test('submitted practical results notify both scoped participants with the persisted result ID after commit', async () => {
   const assessment = {
     id: 30,
@@ -141,6 +150,12 @@ test('submitted practical results notify both scoped participants with the persi
     notificationService.publishEventForActiveAssignment = originals.publishEventForActiveAssignment;
   }
 });
+=======
+// Default practical-evaluation lookups to "no module grants / no results" so
+// finalization tests exercise the legacy practical path without a database.
+learningRepository.listProgressForMentee = async () => [];
+models.AssessmentPracticalResult.findAll = async () => [];
+>>>>>>> d2fcc75724bf73d54ea5d5b8f69d3b538e4db94f
 
 test('assessment status enum defines valid transitions', () => {
 	assert.strictEqual(AssessmentStatus.DRAFT, 'draft');
@@ -150,7 +165,7 @@ test('assessment status enum defines valid transitions', () => {
 
 	assert.strictEqual(AssessmentStatus.isValidTransition(AssessmentStatus.DRAFT, AssessmentStatus.IN_REVIEW), true);
 	assert.strictEqual(AssessmentStatus.isValidTransition(AssessmentStatus.DRAFT, AssessmentStatus.DRAFT), true);
-	assert.strictEqual(AssessmentStatus.isValidTransition(AssessmentStatus.DRAFT, AssessmentStatus.FINALIZED), false);
+	assert.strictEqual(AssessmentStatus.isValidTransition(AssessmentStatus.DRAFT, AssessmentStatus.FINALIZED), true);
 	assert.strictEqual(AssessmentStatus.isValidTransition(AssessmentStatus.IN_REVIEW, AssessmentStatus.FINALIZED), true);
 	assert.strictEqual(AssessmentStatus.isValidTransition(AssessmentStatus.FINALIZED, AssessmentStatus.REVIEWED), true);
 	assert.strictEqual(AssessmentStatus.isValidTransition(AssessmentStatus.REVIEWED, AssessmentStatus.DRAFT), false);
@@ -299,7 +314,7 @@ test('assessment service does not require pre-test scores for finalization', asy
 	repository.findById = async (id) => {
 		findByIdCallCount++;
 		if (findByIdCallCount === 1) {
-			return { id, mentee_id: 1, mentor_id: 2, facility_id: 1, status: 'in_review', prerequisites_met: true };
+			return { id, mentee_id: 1, mentor_id: 2, facility_id: 1, status: 'in_review', prerequisites_met: true, post_test_score: 80 };
 		}
 		return { id, mentee_id: 1, mentor_id: 2, facility_id: 1, status: 'finalized', finalized_at: new Date() };
 	};
@@ -338,7 +353,7 @@ test('assessment service calculates aggregate score on finalization', async () =
 		AssessmentUpdate: models.Assessment.update,
 	};
 
-	repository.findById = async (id) => ({ id, mentee_id: 1, mentor_id: 2, facility_id: 1, status: 'in_review', prerequisites_met: true });
+	repository.findById = async (id) => ({ id, mentee_id: 1, mentor_id: 2, facility_id: 1, status: 'in_review', prerequisites_met: true, post_test_score: 80 });
 	models.AssessmentCriteriaScore.findAll = async () => [
 		{ assessment_id: 1, criterion: 'Skill 1', score: 80 },
 		{ assessment_id: 1, criterion: 'Skill 2', score: 90 },
@@ -556,7 +571,7 @@ test('assessment finalization triggers progress snapshot creation', async () => 
 	repository.findById = async (id) => {
 		findByIdCallCount++;
 		if (findByIdCallCount === 1) {
-			return { id, mentee_id: 1, mentor_id: 2, facility_id: 1, cycle_id: 10, thematic_area_id: 15, status: 'in_review', prerequisites_met: true };
+			return { id, mentee_id: 1, mentor_id: 2, facility_id: 1, cycle_id: 10, thematic_area_id: 15, status: 'in_review', prerequisites_met: true, post_test_score: 80 };
 		}
 		return { id, mentee_id: 1, mentor_id: 2, facility_id: 1, cycle_id: 10, thematic_area_id: 15, status: 'finalized', aggregate_score: 80, practical_passed: null, finalized_at: new Date() };
 	};
@@ -637,7 +652,7 @@ test('failed snapshot creation does not fail assessment finalization', async () 
 	repository.findById = async (id) => {
 		findByIdCallCount++;
 		if (findByIdCallCount === 1) {
-			return { id, mentee_id: 1, mentor_id: 2, facility_id: 1, cycle_id: 10, thematic_area_id: 15, status: 'in_review', prerequisites_met: true };
+			return { id, mentee_id: 1, mentor_id: 2, facility_id: 1, cycle_id: 10, thematic_area_id: 15, status: 'in_review', prerequisites_met: true, post_test_score: 80 };
 		}
 		return { id, mentee_id: 1, mentor_id: 2, facility_id: 1, cycle_id: 10, thematic_area_id: 15, status: 'finalized', aggregate_score: 80, practical_passed: null, finalized_at: new Date() };
 	};
@@ -676,7 +691,7 @@ test('assessment service prevents mentees from finalizing assessments', async ()
 		findAll: models.AssessmentCriteriaScore.findAll,
 	};
 
-	repository.findById = async (id) => ({ id, mentee_id: 1, mentor_id: 2, facility_id: 1, status: 'in_review', prerequisites_met: true });
+	repository.findById = async (id) => ({ id, mentee_id: 1, mentor_id: 2, facility_id: 1, status: 'in_review', prerequisites_met: true, post_test_score: 80 });
 	models.AssessmentCriteriaScore.findAll = async () => [{ assessment_id: 1, criterion: 'Skill 1', score: 80 }];
 
 	try {
@@ -735,7 +750,7 @@ test('practical assessment passes when all required items score 3 or 4', async (
 	repository.findById = async (id) => {
 		findByIdCallCount++;
 		if (findByIdCallCount === 1) {
-			return { id, mentee_id: 1, mentor_id: 2, facility_id: 1, status: 'in_review', prerequisites_met: true };
+			return { id, mentee_id: 1, mentor_id: 2, facility_id: 1, status: 'in_review', prerequisites_met: true, post_test_score: 80 };
 		}
 		return { id, mentee_id: 1, mentor_id: 2, facility_id: 1, status: 'finalized', aggregate_score: 85, practical_passed: true, finalized_at: new Date() };
 	};
@@ -781,7 +796,7 @@ test('practical assessment fails when any required item scores 0, 1, or 2', asyn
 	repository.findById = async (id) => {
 		findByIdCallCount++;
 		if (findByIdCallCount === 1) {
-			return { id, mentee_id: 1, mentor_id: 2, facility_id: 1, status: 'in_review', prerequisites_met: true };
+			return { id, mentee_id: 1, mentor_id: 2, facility_id: 1, status: 'in_review', prerequisites_met: true, post_test_score: 80 };
 		}
 		return { id, mentee_id: 1, mentor_id: 2, facility_id: 1, status: 'finalized', aggregate_score: 85, practical_passed: false, finalized_at: new Date() };
 	};
@@ -820,7 +835,7 @@ test('finalization rejects when required checklist item missing score', async ()
 		findAllChecklist: models.AssessmentChecklistItem.findAll,
 	};
 
-	repository.findById = async (id) => ({ id, mentee_id: 1, mentor_id: 2, facility_id: 1, status: 'in_review', prerequisites_met: true });
+	repository.findById = async (id) => ({ id, mentee_id: 1, mentor_id: 2, facility_id: 1, status: 'in_review', prerequisites_met: true, post_test_score: 80 });
 	models.AssessmentCriteriaScore.findAll = async () => [{ assessment_id: 1, criterion: 'Skill 1', score: 80 }];
 	models.AssessmentChecklistItem.findAll = async () => [
 		{ assessment_id: 1, item: 'Item 1', checked: true, score: null, required: true },
@@ -852,7 +867,7 @@ test('practical assessment cannot pass without required items', async () => {
 	repository.findById = async (id) => {
 		findByIdCallCount++;
 		if (findByIdCallCount === 1) {
-			return { id, mentee_id: 1, mentor_id: 2, facility_id: 1, status: 'in_review', prerequisites_met: true };
+			return { id, mentee_id: 1, mentor_id: 2, facility_id: 1, status: 'in_review', prerequisites_met: true, post_test_score: 80 };
 		}
 		return { id, mentee_id: 1, mentor_id: 2, facility_id: 1, status: 'finalized', aggregate_score: 85, practical_passed: false, finalized_at: new Date() };
 	};
@@ -896,7 +911,7 @@ test('optional checklist items do not affect practical pass/fail', async () => {
 	repository.findById = async (id) => {
 		findByIdCallCount++;
 		if (findByIdCallCount === 1) {
-			return { id, mentee_id: 1, mentor_id: 2, facility_id: 1, status: 'in_review', prerequisites_met: true };
+			return { id, mentee_id: 1, mentor_id: 2, facility_id: 1, status: 'in_review', prerequisites_met: true, post_test_score: 80 };
 		}
 		return { id, mentee_id: 1, mentor_id: 2, facility_id: 1, status: 'finalized', aggregate_score: 85, practical_passed: true, finalized_at: new Date() };
 	};
@@ -941,7 +956,7 @@ test('assessment finalization succeeds without any pre-test result', async () =>
 	repository.findById = async (id) => {
 		findByIdCallCount++;
 		if (findByIdCallCount === 1) {
-			return { id, mentee_id: 1, mentor_id: 2, facility_id: 1, status: 'in_review', prerequisites_met: true };
+			return { id, mentee_id: 1, mentor_id: 2, facility_id: 1, status: 'in_review', prerequisites_met: true, post_test_score: 80 };
 		}
 		return { id, mentee_id: 1, mentor_id: 2, facility_id: 1, status: 'finalized', finalized_at: new Date() };
 	};
@@ -987,7 +1002,7 @@ test('assessment finalization ignores null pre-test rubric scores', async () => 
 	repository.findById = async (id) => {
 		findByIdCallCount++;
 		if (findByIdCallCount === 1) {
-			return { id, mentee_id: 1, mentor_id: 2, facility_id: 1, status: 'in_review', prerequisites_met: true };
+			return { id, mentee_id: 1, mentor_id: 2, facility_id: 1, status: 'in_review', prerequisites_met: true, post_test_score: 80 };
 		}
 		return { id, mentee_id: 1, mentor_id: 2, facility_id: 1, status: 'finalized', finalized_at: new Date() };
 	};
@@ -1033,7 +1048,7 @@ test('assessment finalization succeeds with an empty pre-test rubric', async () 
 	repository.findById = async (id) => {
 		findByIdCallCount++;
 		if (findByIdCallCount === 1) {
-			return { id, mentee_id: 1, mentor_id: 2, facility_id: 1, status: 'in_review', prerequisites_met: true };
+			return { id, mentee_id: 1, mentor_id: 2, facility_id: 1, status: 'in_review', prerequisites_met: true, post_test_score: 80 };
 		}
 		return { id, mentee_id: 1, mentor_id: 2, facility_id: 1, status: 'finalized', finalized_at: new Date() };
 	};
@@ -1082,5 +1097,176 @@ test('assessment finalization fails when prerequisites are not met', async () =>
 		repository.findById = originals.findById;
 		models.AssessmentCriteriaScore.findAll = originals.findAll;
 		models.AssessmentChecklistItem.findAll = originals.findAllChecklist;
+	}
+});
+
+test('assessment finalization accepts draft and triggers certificate issuance', async () => {
+	const originals = {
+		findById: repository.findById,
+		findAll: models.AssessmentCriteriaScore.findAll,
+		findAllChecklist: models.AssessmentChecklistItem.findAll,
+		transaction: models.sequelize.transaction,
+		AssessmentUpdate: models.Assessment.update,
+		update: repository.update,
+		issueCertificateForAssessment: certificatesService.issueCertificateForAssessment,
+	};
+
+	let findByIdCallCount = 0;
+	repository.findById = async (id) => {
+		findByIdCallCount++;
+		if (findByIdCallCount === 1) {
+			return { id, mentee_id: 1, mentor_id: 2, facility_id: 1, status: 'draft', prerequisites_met: true, post_test_score: 80, practical_score: 4 };
+		}
+		return { id, mentee_id: 1, mentor_id: 2, facility_id: 1, status: 'finalized', finalized_at: new Date() };
+	};
+	models.AssessmentCriteriaScore.findAll = async () => [];
+	models.AssessmentChecklistItem.findAll = async () => [];
+	let updatePayload;
+	models.Assessment.update = async (data) => {
+		updatePayload = data;
+		return [1];
+	};
+	models.sequelize.transaction = async (callback) => callback({});
+	const restoreRule = stubActivePassingRule();
+	let issuanceAssessment;
+	let issuanceActor;
+	certificatesService.issueCertificateForAssessment = async (assessment, actor) => {
+		issuanceAssessment = assessment;
+		issuanceActor = actor;
+		return { status: 'issued', issued: true, certificate_id: 9, eligible: true };
+	};
+
+	try {
+		const result = await service.finalizeAssessment(1, { id: 2, role: 'mentor' });
+		assert.strictEqual(updatePayload.status, 'finalized');
+		assert.strictEqual(result.certificate_issuance.status, 'issued');
+		assert.strictEqual(result.certificate_issuance.certificate_id, 9);
+		assert.strictEqual(issuanceAssessment.id, 1);
+		assert.strictEqual(issuanceActor.id, 2);
+	} finally {
+		repository.findById = originals.findById;
+		models.AssessmentCriteriaScore.findAll = originals.findAll;
+		models.AssessmentChecklistItem.findAll = originals.findAllChecklist;
+		repository.update = originals.update;
+		models.sequelize.transaction = originals.transaction;
+		models.Assessment.update = originals.AssessmentUpdate;
+		certificatesService.issueCertificateForAssessment = originals.issueCertificateForAssessment;
+		restoreRule();
+	}
+});
+
+test('assessment finalization rejects a missing post-test score', async () => {
+	const originals = {
+		findById: repository.findById,
+		findAll: models.AssessmentCriteriaScore.findAll,
+		findAllChecklist: models.AssessmentChecklistItem.findAll,
+	};
+
+	repository.findById = async (id) => ({ id, mentee_id: 1, mentor_id: 2, facility_id: 1, status: 'in_review', prerequisites_met: true });
+	models.AssessmentCriteriaScore.findAll = async () => [];
+	models.AssessmentChecklistItem.findAll = async () => [];
+	const restoreRule = stubActivePassingRule();
+
+	try {
+		await assert.rejects(
+			service.finalizeAssessment(1, { id: 2, role: 'mentor' }),
+			{ statusCode: 400, code: 'POST_TEST_INCOMPLETE' }
+		);
+	} finally {
+		repository.findById = originals.findById;
+		models.AssessmentCriteriaScore.findAll = originals.findAll;
+		models.AssessmentChecklistItem.findAll = originals.findAllChecklist;
+		restoreRule();
+	}
+});
+
+test('assessment finalization rejects pending module practical assessments', async () => {
+	const originals = {
+		findById: repository.findById,
+		findAll: models.AssessmentCriteriaScore.findAll,
+		findAllChecklist: models.AssessmentChecklistItem.findAll,
+		listProgressForMentee: learningRepository.listProgressForMentee,
+		learningModuleFindAll: models.LearningModule.findAll,
+		practicalResultFindAll: models.AssessmentPracticalResult.findAll,
+		practicalChecklistFindAll: models.PracticalChecklist.findAll,
+	};
+
+	repository.findById = async (id) => ({
+		id, mentee_id: 1, mentor_id: 2, facility_id: 1, cycle_id: 1, thematic_area_id: 1,
+		status: 'in_review', prerequisites_met: true, post_test_score: 80,
+	});
+	models.AssessmentCriteriaScore.findAll = async () => [];
+	models.AssessmentChecklistItem.findAll = async () => [];
+	learningRepository.listProgressForMentee = async () => [{ module_id: 7 }];
+	models.LearningModule.findAll = async () => [{ id: 7, title: 'Module A', thematic_area_id: 1 }];
+	models.AssessmentPracticalResult.findAll = async () => [];
+	models.PracticalChecklist.findAll = async () => [{ id: 5, module_id: 7, procedure: 'IV insertion', version: 1 }];
+	const restoreRule = stubActivePassingRule();
+
+	try {
+		await assert.rejects(
+			service.finalizeAssessment(1, { id: 2, role: 'mentor' }),
+			{ statusCode: 400, code: 'PRACTICAL_INCOMPLETE' }
+		);
+	} finally {
+		repository.findById = originals.findById;
+		models.AssessmentCriteriaScore.findAll = originals.findAll;
+		models.AssessmentChecklistItem.findAll = originals.findAllChecklist;
+		learningRepository.listProgressForMentee = originals.listProgressForMentee;
+		models.LearningModule.findAll = originals.learningModuleFindAll;
+		models.AssessmentPracticalResult.findAll = originals.practicalResultFindAll;
+		models.PracticalChecklist.findAll = originals.practicalChecklistFindAll;
+		restoreRule();
+	}
+});
+
+test('certificate issuance failure does not fail assessment finalization', async () => {
+	const originals = {
+		findById: repository.findById,
+		findAll: models.AssessmentCriteriaScore.findAll,
+		findAllChecklist: models.AssessmentChecklistItem.findAll,
+		transaction: models.sequelize.transaction,
+		AssessmentUpdate: models.Assessment.update,
+		update: repository.update,
+		issueCertificateForAssessment: certificatesService.issueCertificateForAssessment,
+	};
+
+	let findByIdCallCount = 0;
+	repository.findById = async (id) => {
+		findByIdCallCount++;
+		if (findByIdCallCount === 1) {
+			return { id, mentee_id: 1, mentor_id: 2, facility_id: 1, status: 'draft', prerequisites_met: true, post_test_score: 80, practical_score: 4 };
+		}
+		return { id, mentee_id: 1, mentor_id: 2, facility_id: 1, status: 'finalized', finalized_at: new Date() };
+	};
+	models.AssessmentCriteriaScore.findAll = async () => [];
+	models.AssessmentChecklistItem.findAll = async () => [];
+	let updatePayload;
+	models.Assessment.update = async (data) => {
+		updatePayload = data;
+		return [1];
+	};
+	models.sequelize.transaction = async (callback) => callback({});
+	const restoreRule = stubActivePassingRule();
+	certificatesService.issueCertificateForAssessment = async () => {
+		throw new Error('PDF storage unavailable');
+	};
+
+	try {
+		const result = await service.finalizeAssessment(1, { id: 2, role: 'mentor' });
+		assert.strictEqual(updatePayload.status, 'finalized');
+		assert.strictEqual(result.status, 'finalized');
+		assert.strictEqual(result.certificate_issuance.status, 'failed');
+		assert.strictEqual(result.certificate_issuance.issued, false);
+		assert.strictEqual(result.certificate_issuance.code, 'CERTIFICATE_ISSUANCE_FAILED');
+	} finally {
+		repository.findById = originals.findById;
+		models.AssessmentCriteriaScore.findAll = originals.findAll;
+		models.AssessmentChecklistItem.findAll = originals.findAllChecklist;
+		repository.update = originals.update;
+		models.sequelize.transaction = originals.transaction;
+		models.Assessment.update = originals.AssessmentUpdate;
+		certificatesService.issueCertificateForAssessment = originals.issueCertificateForAssessment;
+		restoreRule();
 	}
 });

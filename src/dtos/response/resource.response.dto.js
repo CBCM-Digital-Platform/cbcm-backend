@@ -23,6 +23,7 @@ function toResource(record) {
 		module_id: moduleId,
 		fileId,
 		file_id: fileId,
+		url: value.url ?? null,
 		category: value.category ?? null,
 		isRequired,
 		is_required: isRequired,

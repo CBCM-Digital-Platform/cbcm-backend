@@ -423,6 +423,76 @@ describe('Resources CRUD API (Step 5)', () => {
 			await service.deleteResource(resource.id, admin);
 		});
 
+		it('supports external URL and uploaded-file VIDEO resources and validates updates', async () => {
+			const admin = { id: 1, role: Role.ADMIN };
+			const youtubeUrl = 'https://www.youtube.com/watch?v=dQw4w9WgXcQ';
+			const updatedUrl = 'https://youtu.be/dQw4w9WgXcQ';
+			const externalVideo = await service.createResource({
+				title: 'External VIDEO resource',
+				type: 'video',
+				thematic_area_id: 1,
+				module_id: 1,
+				url: youtubeUrl,
+				category: 'POWERPOINT_PRESENTATION',
+				is_required: false,
+			}, admin);
+			let uploadedVideo;
+			try {
+				assert.equal(externalVideo.url, youtubeUrl);
+				assert.equal(externalVideo.fileId, null);
+				assert.equal(externalVideo.file, null);
+
+				await assert.rejects(service.createResource({
+					title: 'VIDEO without content',
+					type: 'video',
+					thematic_area_id: 1,
+					module_id: 1,
+					category: 'POWERPOINT_PRESENTATION',
+					is_required: false,
+				}, admin), { statusCode: 400, code: 'VALIDATION_ERROR' });
+				await assert.rejects(service.createResource({
+					title: 'VIDEO with invalid URL',
+					type: 'video',
+					thematic_area_id: 1,
+					module_id: 1,
+					url: 'not a URL',
+					category: 'POWERPOINT_PRESENTATION',
+					is_required: false,
+				}, admin), { statusCode: 400, code: 'VALIDATION_ERROR' });
+
+				const updatedVideo = await service.updateResource(externalVideo.id, { url: updatedUrl }, admin);
+				assert.equal(updatedVideo.url, updatedUrl);
+				assert.equal(updatedVideo.fileId, null);
+				const unchangedUrl = await service.updateResource(externalVideo.id, { title: 'Updated external VIDEO' }, admin);
+				assert.equal(unchangedUrl.url, updatedUrl);
+				await assert.rejects(service.updateResource(externalVideo.id, { url: 'bad URL' }, admin), {
+					statusCode: 400,
+					code: 'VALIDATION_ERROR',
+				});
+				await assert.rejects(service.updateResource(externalVideo.id, { url: null }, admin), {
+					statusCode: 400,
+					code: 'VALIDATION_ERROR',
+				});
+
+				uploadedVideo = await service.createResource({
+					title: 'Uploaded VIDEO resource',
+					type: 'video',
+					thematic_area_id: 1,
+					module_id: 1,
+					file_id: 3,
+					category: 'POWERPOINT_PRESENTATION',
+					is_required: false,
+				}, admin);
+				assert.equal(uploadedVideo.fileId, 3);
+				assert.equal(uploadedVideo.file.mimeType, 'video/mp4');
+				const unchangedFile = await service.updateResource(uploadedVideo.id, { title: 'Updated uploaded VIDEO' }, admin);
+				assert.equal(unchangedFile.fileId, 3);
+			} finally {
+				if (uploadedVideo) await service.deleteResource(uploadedVideo.id, admin);
+				await service.deleteResource(externalVideo.id, admin);
+			}
+		});
+
 		it('supports the three Resource categories and rejects practical checklists and Answer Keys', async () => {
 			const admin = { id: 1, role: Role.ADMIN };
 			const created = [];
@@ -1636,6 +1706,7 @@ describe('Resources CRUD API (Step 5)', () => {
 
 			const mentorToken = generateAccessToken(mentorUser);
 			const menteeToken = generateAccessToken(menteeUser);
+			const adminToken = generateAccessToken(adminUser);
 			const assignmentPath = `/api/v1/learning/modules/1/resources/${authorizedResource.id}/assignments`;
 			const created = await request(app)
 				.post(assignmentPath)
@@ -1725,11 +1796,62 @@ describe('Resources CRUD API (Step 5)', () => {
 			assert.equal(menteeList.status, 200);
 			assert.ok(menteeList.body.data.some((entry) => entry.resourceId === authorizedResource.id));
 
+			const youtubeUrl = 'https://www.youtube.com/watch?v=dQw4w9WgXcQ';
+			const urlVideoResource = await service.createResource({
+				title: 'Assigned YouTube VIDEO',
+				type: 'video',
+				thematic_area_id: 1,
+				module_id: 1,
+				url: youtubeUrl,
+				category: 'POWERPOINT_PRESENTATION',
+				is_required: false,
+			}, { id: 1, role: Role.ADMIN });
+			const urlVideoAssignment = await models.ResourceAssignment.create({
+				resource_id: urlVideoResource.id,
+				mentor_id: 4,
+				mentee_id: 5,
+				facility_id: 1,
+				module_id: 1,
+				cycle_id: 1,
+				thematic_area_id: 1,
+				assignment_status: 'active',
+				assigned_by: 4,
+				assigned_at: new Date(),
+			});
+			try {
+				const adminList = await request(app)
+					.get('/api/v1/resources')
+					.set('Authorization', `Bearer ${adminToken}`);
+				assert.equal(adminList.status, 200);
+				assert.equal(adminList.body.data.find((item) => item.id === urlVideoResource.id).url, youtubeUrl);
+
+				const authorizedMenteeList = await request(app)
+					.get('/api/v1/learning/my/resources')
+					.set('Authorization', `Bearer ${menteeToken}`);
+				const assignedUrlVideo = authorizedMenteeList.body.data.find((entry) => entry.resourceId === urlVideoResource.id);
+				assert.equal(assignedUrlVideo.resource.url, youtubeUrl);
+
+				const unauthorizedToken = generateAccessToken(otherMenteeUser);
+				const unauthorizedDetails = await request(app)
+					.get(`/api/v1/learning/my/resources/${urlVideoResource.id}`)
+					.set('Authorization', `Bearer ${unauthorizedToken}`);
+				assert.equal(unauthorizedDetails.status, 403);
+
+				const urlVideoCompletion = await request(app)
+					.post(`/api/v1/learning/my/resources/${urlVideoResource.id}/complete?cycle_id=1`)
+					.set('Authorization', `Bearer ${menteeToken}`);
+				assert.equal(urlVideoCompletion.status, 200);
+				assert.ok(urlVideoCompletion.body.data.completedAt);
+			} finally {
+				await urlVideoAssignment.destroy();
+				await service.deleteResource(urlVideoResource.id, { id: 1, role: Role.ADMIN });
+			}
+
 			const details = await request(app)
 				.get(`/api/v1/learning/my/resources/${authorizedResource.id}`)
 				.set('Authorization', [String.fromCharCode(66, 101, 97, 114, 101, 114), menteeToken].join(' '));
 			assert.equal(details.status, 200);
-			assert.equal(Object.prototype.hasOwnProperty.call(details.body.data, 'url'), false);
+			assert.equal(details.body.data.url, null);
 
 			const content = await request(app)
 				.get(`/api/v1/learning/my/resources/${authorizedResource.id}/content`)
@@ -2289,7 +2411,7 @@ describe('Resources CRUD API (Step 5)', () => {
 			assert.equal(res.id, legacyResource.id);
 			assert.equal(res.moduleId, null);
 			assert.equal(res.module, null);
-			assert.equal(Object.prototype.hasOwnProperty.call(res, 'url'), false);
+			assert.equal(res.url, 'https://legacy.example.org/docs/malaria-2020.pdf');
 		});
 
 		it('should allow facility admin to retrieve legacy resource within their facility thematic area scope', async () => {

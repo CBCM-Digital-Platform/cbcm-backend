@@ -541,7 +541,7 @@ async function submitAttempt({ examId, attemptId, actor }) {
 }
 
 async function finalizeExpiredBatch(limit = 50) {
-	return sequelize.transaction(async (transaction) => {
+	return sequelize.transaction({ logging: false }, async (transaction) => {
 		const now = new Date();
 		const attempts = await repository.findExpiredAttempts(now, transaction, limit);
 		const finalized = [];

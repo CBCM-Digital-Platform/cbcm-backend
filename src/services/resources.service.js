@@ -204,11 +204,12 @@ async function assertModuleAndScope({ moduleId, thematicAreaId, actor }) {
 	return module;
 }
 
-async function assertFileAndTypeMatch({ fileId, type }) {
+async function assertFileAndTypeMatch({ fileId, type, validateMime = true }) {
 	const file = await repository.getFileById(fileId);
 	if (!file) {
 		throw new AppError('Referenced file does not exist.', 404, 'FILE_NOT_FOUND');
 	}
+	if (!validateMime) return file;
 
 	const mimeFamily = ALLOWED_RESOURCE_MIME_TYPES[file.mime_type];
 	if (!mimeFamily) {
@@ -249,10 +250,13 @@ async function createResource(body, actor) {
 		throw new AppError('Thematic area not found.', 404, 'NOT_FOUND');
 	}
 
-	await assertFileAndTypeMatch({
-		fileId: payload.file_id,
-		type: payload.type,
-	});
+	if (payload.file_id) {
+		await assertFileAndTypeMatch({
+			fileId: payload.file_id,
+			type: payload.type,
+			validateMime: !(payload.type === 'video' && payload.url),
+		});
+	}
 
 	let created;
 	try {
@@ -1021,11 +1025,13 @@ async function updateResource(id, body, actor) {
 
 	const effectiveFileId = payload.file_id !== undefined ? payload.file_id : existing.file_id;
 	const effectiveType = payload.type !== undefined ? payload.type : existing.type;
+	const effectiveUrl = payload.url !== undefined ? payload.url : existing.url;
 
 	if (effectiveFileId) {
 		await assertFileAndTypeMatch({
 			fileId: effectiveFileId,
 			type: effectiveType,
+			validateMime: !(effectiveType === 'video' && effectiveUrl),
 		});
 	}
 

@@ -8,6 +8,19 @@ const THEMATIC_AREA_CATEGORIES = Object.freeze([
 	LearningMaterialCategory.FACILITATOR_GUIDE,
 ]);
 const invalid = (message) => new AppError(message, 400, 'VALIDATION_ERROR');
+const parseUrl = (value) => {
+	if (typeof value !== 'string' || !value.trim()) return null;
+	let parsed;
+	try {
+		parsed = new URL(value.trim());
+	} catch {
+		throw invalid('url must be a valid HTTP or HTTPS URL.');
+	}
+	if (!['http:', 'https:'].includes(parsed.protocol) || !parsed.hostname) {
+		throw invalid('url must be a valid HTTP or HTTPS URL.');
+	}
+	return value.trim();
+};
 const parseId = (value, field = 'id') => {
 	const id = Number(value);
 	if (!Number.isSafeInteger(id) || id <= 0) throw invalid(`${field} must be a positive integer.`);
@@ -56,9 +69,12 @@ function validateCreate(body = {}) {
 	const rawModuleId = body.module_id !== undefined ? body.module_id : body.moduleId;
 	const module_id = rawModuleId == null || rawModuleId === '' ? null : parseId(rawModuleId, 'module_id');
 	const rawFileId = body.file_id !== undefined ? body.file_id : body.fileId;
-	if (rawFileId == null || rawFileId === '') throw invalid('file_id is required.');
-	const file_id = parseId(rawFileId, 'file_id');
-	const url = typeof body.url === 'string' && body.url.trim() ? body.url.trim() : null;
+	const file_id = rawFileId == null || rawFileId === '' ? null : parseId(rawFileId, 'file_id');
+	const url = parseUrl(body.url);
+	if (type === 'video' && !url && !file_id) {
+		throw invalid('VIDEO resources require either a valid url or file_id.');
+	}
+	if (type !== 'video' && !file_id) throw invalid('file_id is required.');
 	const rawRequired = body.is_required !== undefined ? body.is_required : body.isRequired;
 	const is_required = rawRequired === undefined ? category !== LearningMaterialCategory.FACILITATOR_GUIDE : parseRequired(rawRequired);
 	validateMaterialClassification({ category, isRequired: is_required, moduleId: module_id });
@@ -79,12 +95,18 @@ function validateUpdate(body = {}, current = {}) {
 	if (moduleId !== undefined) result.module_id = moduleId === null ? null : parseId(moduleId, 'module_id');
 	const fileId = body.file_id !== undefined ? body.file_id : body.fileId;
 	if (fileId !== undefined) result.file_id = fileId === null ? null : parseId(fileId, 'file_id');
-	if (body.url !== undefined) result.url = typeof body.url === 'string' && body.url.trim() ? body.url.trim() : null;
+	if (body.url !== undefined) result.url = parseUrl(body.url);
 	if (body.category !== undefined) result.category = parseCategory(body.category);
 	const required = body.is_required !== undefined ? body.is_required : body.isRequired;
 	if (required !== undefined) result.is_required = parseRequired(required);
 	const category = result.category !== undefined ? result.category : current.category ?? null;
 	const effectiveRequired = result.is_required !== undefined ? result.is_required : current.is_required;
+	const effectiveType = result.type !== undefined ? result.type : current.type;
+	const effectiveFileId = result.file_id !== undefined ? result.file_id : current.file_id;
+	const effectiveUrl = result.url !== undefined ? result.url : current.url;
+	if (effectiveType === 'video' && !effectiveUrl && !effectiveFileId) {
+		throw invalid('VIDEO resources require either a valid url or file_id.');
+	}
 	validateMaterialClassification({ category, isRequired: effectiveRequired, moduleId: result.module_id !== undefined ? result.module_id : current.module_id });
 	return result;
 }
