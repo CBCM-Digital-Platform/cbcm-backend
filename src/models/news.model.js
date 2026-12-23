@@ -18,13 +18,19 @@ module.exports = (sequelize, DataTypes) => sequelize.define('News', {
 		allowNull: true,
 		validate: { len: [0, 50] },
 	},
+	record_type: {
+		type: DataTypes.STRING(20),
+		allowNull: false,
+		defaultValue: 'article',
+	},
+	landing_page_content: { type: DataTypes.JSON, allowNull: true },
 	status: {
 		type: DataTypes.ENUM('draft', 'published', 'archived'),
 		allowNull: false,
 		defaultValue: 'draft',
 	},
 	published_at: { type: DataTypes.DATE, allowNull: true },
-	author_id: { type: DataTypes.INTEGER, allowNull: false },
+	author_id: { type: DataTypes.INTEGER, allowNull: true },
 	created_at: { type: DataTypes.DATE, allowNull: false },
 	updated_at: { type: DataTypes.DATE, allowNull: false },
 }, {

@@ -103,6 +103,15 @@ describe('News API', () => {
 			{ ...publishedNews(users.admin.id), title: 'Draft article', slug: 'draft-article', status: 'draft' },
 			{ ...publishedNews(users.admin.id), title: 'Archived article', slug: 'archived-article', status: 'archived' },
 			{ ...publishedNews(users.admin.id), title: 'Scheduled article', slug: 'scheduled-article', published_at: new Date(Date.now() + 60_000) },
+			{
+				title: 'Landing page configuration',
+				slug: '__landing_page_content__',
+				status: 'published',
+				published_at: new Date(Date.now() - 60_000),
+				record_type: 'landing_page',
+				landing_page_content: {},
+				author_id: null,
+			},
 		]);
 
 		const response = await request(app).get('/api/v1/news');
@@ -115,6 +124,12 @@ describe('News API', () => {
 			'id', 'title', 'slug', 'summary', 'cover_image_url', 'category', 'published_at',
 		]);
 		assert.equal(JSON.stringify(response.body).includes('news-test.invalid'), false);
+
+		const adminResponse = await request(app)
+			.get('/api/v1/news/admin')
+			.set({ Authorization: `Bearer ${tokenFor(users.admin)}` });
+		assert.equal(adminResponse.status, 200);
+		assert.equal(adminResponse.body.data.items.some((item) => item.slug === '__landing_page_content__'), false);
 	});
 
 	it('anonymous detail hides draft and scheduled articles by either numeric id or slug', async () => {
