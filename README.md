@@ -107,6 +107,127 @@ The migration is idempotent - it checks if the admin user already exists before 
 - `POST /api/v1/users` - Create user (admin only)
 - `PATCH /api/v1/users/:id/status` - Update user status (admin only)
 
+### News and Landing Page
+
+Landing-page content is stored in the News table as a protected configuration record, alongside article records. The migration transfers existing landing-page content into News storage and removes the separate landing-page table. Reads initialize the default configuration only if it does not exist. The admin editor requires the existing system administrator role (`admin`, used by the Super Admin account).
+
+- `GET /api/v1/news/landing-page` - Public read; no authentication required.
+- `GET /api/v1/news/admin/landing-page` - Read editor content; authenticated system administrator only.
+- `PATCH /api/v1/news/admin/landing-page` - Partially update page content and section order; authenticated system administrator only.
+
+The PATCH body uses `{ "content": { ... } }`. It recursively merges supplied objects with saved content, so omitted groups and fields are preserved. Any supplied array replaces that entire array; send the complete desired card list when adding, reordering, or removing cards. `content.section_order` is an ordered list containing `hero`, `how_it_works`, `news`, `roles`, `impact`, and `footer`. The remaining content contains `navigation` (`logo_url`, `logo_alt`, `brand_label`, `login_button_label`, `items` of `{ id, label, href, enabled }`), `hero` (`title`, `highlight`, `description`, `image_url`, `image_alt`, `login_button_label`, `explore_button_label`), `how_it_works` (`eyebrow`, `title`, `highlight`, `description`, `cards` of `{ id, step, status, category, title, description, image_url, image_alt, features }`), `news_section` (`enabled`, `title`, `highlight`, `description`, `items` for custom cards; published News articles are populated dynamically), `roles` (`eyebrow`, `title`, `highlight`, `description`, `cards` of `{ id, label, eyebrow, title, description, image_url, image_alt, caption, subcaption, highlights, feature_cards }`, where `highlights` and `feature_cards` contain `{ title, description }`), `impact` (`eyebrow`, `title`, `description`, `stats` of `{ id, value, suffix, label, description }`, `cta` of `{ eyebrow, title, description, button_label }`), and `footer` (`logo_url`, `logo_alt`, `brand_label`, `tagline`, `login_link_label`, `links` of `{ id, label, href, enabled }`, `copyright`, `legal_note`).
+
+Example partial update (changes the hero title and replaces only the how-it-works card list):
+
+```json
+{
+  "content": {
+    "hero": { "title": "Updated landing-page headline" },
+    "how_it_works": {
+      "cards": [{
+        "id": "new-step",
+        "step": "Step 04",
+        "status": "New",
+        "category": "Learning",
+        "title": "New landing-page card",
+        "description": "A newly added card.",
+        "image_url": "/uploads/new-step.png",
+        "image_alt": "New learning step",
+        "features": ["Editable content"]
+      }]
+    }
+  }
+}
+```
+
+Example request:
+
+```json
+{
+  "content": {
+    "navigation": {
+      "logo_url": "/uploads/cbcm-logo.png",
+      "logo_alt": "CBCM",
+      "brand_label": "CBCM",
+      "login_button_label": "Log in",
+      "items": [{ "id": "how-it-works", "label": "How it works", "href": "#how-it-works", "enabled": true }]
+    },
+    "hero": {
+      "title": "Elevating Clinical Skills",
+      "highlight": "Saving Lives",
+      "description": "Clinical mentorship for frontline midwives.",
+      "image_url": "/uploads/hero.png",
+      "image_alt": "Midwives working together",
+      "login_button_label": "Log in",
+      "explore_button_label": "Explore"
+    },
+    "how_it_works": { "eyebrow": "Workflow", "title": "How it works", "highlight": "Together", "description": "A shared learning journey.", "cards": [] },
+    "news_section": {
+      "enabled": true,
+      "title": "Latest news",
+      "highlight": "from CBCM",
+      "description": "Platform updates.",
+      "items": [{
+        "id": "story-1",
+        "title": "A platform update",
+        "summary": "A short story summary.",
+        "content": "The full story content.",
+        "cover_image_url": "/uploads/story.png",
+        "category": "Updates",
+        "published_at": "2026-12-22T09:00:00.000Z"
+      }]
+    },
+    "roles": { "eyebrow": "Roles", "title": "A platform", "highlight": "for everyone", "description": "Tools for every user.", "cards": [] },
+    "impact": { "eyebrow": "Impact", "title": "Better outcomes", "description": "Building clinical capacity.", "stats": [], "cta": { "eyebrow": "Join us", "title": "Get started", "description": "Sign in to continue.", "button_label": "Log in" } },
+    "footer": { "logo_url": "/uploads/cbcm-logo.png", "logo_alt": "CBCM", "brand_label": "CBCM", "tagline": "Clinical mentorship.", "login_link_label": "Log in", "links": [], "copyright": "© CBCM", "legal_note": "" }
+  }
+}
+```
+
+Successful reads and updates return the complete saved content in this envelope. Published News CRUD articles are populated dynamically in `news_section.items`:
+
+```json
+{
+  "success": true,
+  "data": {
+    "content": {
+      "navigation": { "logo_url": "", "logo_alt": "CBCM", "brand_label": "CBCM", "login_button_label": "Log in", "items": [] },
+      "hero": { "title": "Elevating Clinical Skills", "highlight": "Saving Lives", "description": "Clinical mentorship.", "image_url": "/uploads/hero.png", "image_alt": "Midwives", "login_button_label": "Log in", "explore_button_label": "Explore" },
+      "how_it_works": { "eyebrow": "Workflow", "title": "How it works", "highlight": "Together", "description": "A shared learning journey.", "cards": [] },
+      "news_section": {
+        "enabled": true,
+        "title": "Latest news",
+        "highlight": "from CBCM",
+        "description": "Platform updates.",
+        "items": [{
+          "id": "story-1",
+          "title": "A platform update",
+          "summary": "A short story summary.",
+          "content": "The full story content.",
+          "cover_image_url": "/uploads/story.png",
+          "category": "Updates",
+          "published_at": "2026-12-22T09:00:00.000Z"
+        }]
+      },
+      "roles": { "eyebrow": "Roles", "title": "A platform", "highlight": "for everyone", "description": "Tools for every user.", "cards": [] },
+      "impact": { "eyebrow": "Impact", "title": "Better outcomes", "description": "Building clinical capacity.", "stats": [], "cta": { "eyebrow": "Join us", "title": "Get started", "description": "Sign in to continue.", "button_label": "Log in" } },
+      "footer": { "logo_url": "", "logo_alt": "CBCM", "brand_label": "CBCM", "tagline": "Clinical mentorship.", "login_link_label": "Log in", "links": [], "copyright": "© CBCM", "legal_note": "" }
+    },
+    "updated_at": "2026-12-22T09:00:00.000Z"
+  }
+}
+```
+
+Invalid types, unsupported keys, and invalid image/link URLs return the standard `VALIDATION_ERROR` envelope. Apply database changes with `npm run migrate`; the landing-page consolidation migration transfers existing saved content into a protected configuration record in the News table and adds the required News columns.
+
+### News
+
+- `GET /api/v1/news/landing-page` returns all landing-page sections and current published News articles in `news_section.items`.
+- `GET /api/v1/news/admin/landing-page` and `PATCH /api/v1/news/admin/landing-page` let Super Admins manage landing-page content. PATCH merges objects and replaces supplied arrays.
+- Existing `GET /api/v1/news` and `GET /api/v1/news/:idOrSlug` endpoints return published standalone article records for API compatibility.
+- `GET /api/v1/news/admin`, `POST /api/v1/news`, `PATCH /api/v1/news/:id`, and `DELETE /api/v1/news/:id` require authentication and the existing system administrator role.
+- Create, edit, publish/unpublish, and delete landing-page news stories using the existing News CRUD endpoints above. Only currently published articles appear in the public landing page; drafts and future-scheduled articles remain hidden.
+
 ### Learning Base
 - `GET /api/v1/learning/modules` - List learning modules
 - `POST /api/v1/learning/modules` - Create learning module (System Admin only)
