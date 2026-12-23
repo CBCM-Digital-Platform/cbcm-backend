@@ -553,6 +553,38 @@ test('sending a message notifies only the other conversation participants after 
   });
 });
 
+test('direct message notifications carry the matching assignment context', async () => {
+  let notificationInput;
+  replace(repository, 'getConversation', async () => ({
+    type: 'direct',
+    participants: [
+      { id: 7, role: 'mentor', status: 'active' },
+      { id: 8, role: 'mentee', status: 'active' },
+    ],
+  }));
+  replace(repository, 'hasActiveMentorAssignment', async () => ({ id: 12 }));
+  replace(repository, 'createMessage', async () => ({ id: 44, conversation_id: 23, sender_id: 7 }));
+  replace(repository, 'findActiveAssignmentsForPair', async (input) => {
+    assert.deepEqual(input, { mentorId: 7, menteeId: 8 });
+    return [{ id: 12, mentee_id: 8, cycle_id: 3, thematic_area_id: 2 }];
+  });
+  replace(notificationService, 'createNotifications', async (input) => {
+    notificationInput = input;
+    return [];
+  });
+
+  await service.sendMessage({ conversationId: 23, userId: 7, content: 'Hello' });
+
+  assert.equal(notificationInput.referenceType, 'conversation');
+  assert.equal(notificationInput.referenceId, 23);
+  assert.equal(notificationInput.type, NotificationType.MESSAGE_RECEIVED);
+  assert.deepEqual(
+    [notificationInput.menteeId, notificationInput.assignmentId, notificationInput.thematicAreaId, notificationInput.cycleId],
+    [8, 12, 2, 3],
+  );
+  assert.deepEqual(notificationInput.userIds, [8]);
+});
+
 test('read marking is scoped to the requested conversation', async () => {
   let marked;
   replace(repository, 'getConversation', async () => ({ participants: [{ id: 7 }] }));

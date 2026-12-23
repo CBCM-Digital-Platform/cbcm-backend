@@ -92,6 +92,26 @@ const sendMessage = async ({ conversationId, userId, content, attachmentFileId }
 	const recipientIds = conversation.participants
 		.map((participant) => Number(participant.id))
 		.filter((participantId) => participantId !== Number(userId));
+	let context = {};
+	if (conversation.type === 'direct') {
+		const mentee = conversation.participants.find((participant) => String(participant.role).toLowerCase() === 'mentee');
+		const mentor = conversation.participants.find((participant) => String(participant.role).toLowerCase() === 'mentor');
+		if (mentee && mentor) {
+			context = { menteeId: mentee.id };
+			const assignments = await repository.findActiveAssignmentsForPair({
+				mentorId: mentor.id,
+				menteeId: mentee.id,
+			});
+			if (assignments.length === 1) {
+				context = {
+					...context,
+					assignmentId: assignments[0].id,
+					cycleId: assignments[0].cycle_id,
+					thematicAreaId: assignments[0].thematic_area_id,
+				};
+			}
+		}
+	}
 	await notificationService.createNotifications({
 		userIds: recipientIds,
 		type: NotificationType.MESSAGE_RECEIVED,
@@ -99,6 +119,7 @@ const sendMessage = async ({ conversationId, userId, content, attachmentFileId }
 		body: 'You received a new message.',
 		referenceType: 'conversation',
 		referenceId: conversationId,
+		...context,
 	});
 	return message;
 };

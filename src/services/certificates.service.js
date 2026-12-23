@@ -145,16 +145,23 @@ async function issueCertificate(payload, actor, { eligibility: providedEligibili
 	try {
 		assignments = await Assignment.findAll({
 			where: { mentee_id, cycle_id, status: 'assigned' },
-			attributes: ['mentor_id', 'facility_id'],
+			attributes: ['id', 'mentor_id', 'facility_id', 'thematic_area_id'],
 		});
 	} catch (error) {
 		console.error(`Unable to resolve certificate recipients for ${certificate.id}:`, error.message);
 	}
+	const matchingAssignments = assignments.filter((assignment) => (
+		Number(assignment.thematic_area_id) === Number(certificate.thematic_area_id)
+	));
 	await notificationService.publishEventSafely({
 		eventType: 'certificate.issued',
 		eventKey: `certificate:${certificate.id}:issued`,
 		referenceType: 'certificate',
 		referenceId: certificate.id,
+		menteeId: certificate.mentee_id,
+		assignmentId: matchingAssignments.length === 1 ? matchingAssignments[0].id : null,
+		thematicAreaId: certificate.thematic_area_id,
+		cycleId: certificate.cycle_id,
 		userIds: [mentee_id, ...assignments.map((assignment) => assignment.mentor_id)],
 		facilityIds: [mentee.facility_id, ...assignments.map((assignment) => assignment.facility_id)],
 	});

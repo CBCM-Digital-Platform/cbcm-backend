@@ -51,7 +51,7 @@ async function loadScopedMentee({ examId, menteeId, mentor, transaction }) {
 	if (!mentorAssignment) {
 		throw new AppError('You are not the assigned mentor for this mentee and examination scope.', 403, 'EXAM_ACCESS_DENIED');
 	}
-	return { exam, menteeActor };
+	return { exam, menteeActor, mentorAssignment };
 }
 
 async function getPostTestAccessStatus({ examId, menteeId, actor }) {
@@ -92,7 +92,7 @@ async function grantPostTestAccess({ examId, menteeId, actor }) {
 	assertMentor(actor);
 	try {
 		const granted = await sequelize.transaction(async (transaction) => {
-			const { exam, menteeActor } = await loadScopedMentee({ examId, menteeId, mentor: actor, transaction });
+			const { exam, menteeActor, mentorAssignment } = await loadScopedMentee({ examId, menteeId, mentor: actor, transaction });
 			const readiness = await getPostTestReadiness({ actor: menteeActor, exam, transaction });
 			if (readiness.accessGrant) {
 				throw new AppError('POST_TEST access has already been granted to this mentee.', 409, 'POST_TEST_ACCESS_ALREADY_GRANTED');
@@ -113,6 +113,7 @@ async function grantPostTestAccess({ examId, menteeId, actor }) {
 			}, transaction);
 			return {
 				grant,
+				assignmentId: mentorAssignment.id,
 				response: {
 					examId: Number(exam.id),
 					menteeId: Number(menteeActor.id),
@@ -129,6 +130,10 @@ async function grantPostTestAccess({ examId, menteeId, actor }) {
 			eventKey: `exam-post-test-access-grant:${granted.grant.id}:authorized`,
 			referenceType: 'exam_post_test_access_grant',
 			referenceId: Number(granted.grant.id),
+			menteeId: granted.response.menteeId,
+			assignmentId: granted.assignmentId,
+			thematicAreaId: granted.response.thematicAreaId,
+			cycleId: granted.response.cycleId,
 			userIds: [granted.response.menteeId],
 			roles: [],
 			title: 'POST_TEST Authorized',

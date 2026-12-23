@@ -14,6 +14,7 @@ const Role = require('../../src/enums/role.enum');
 const SessionStatus = require('../../src/enums/session-status.enum');
 const EncounterMode = require('../../src/enums/encounter-mode.enum');
 const models = require('../../src/models');
+const notificationService = require('../../src/services/notifications.service');
 
 const { validationResult } = require('express-validator');
 
@@ -193,6 +194,49 @@ test('service allows assigned mentor to create session', async () => {
 	} finally {
 		assignmentsRepository.findWithIncludes = originalAssignment;
 		repository.create = originalCreate;
+	}
+});
+
+test('scheduled session notifications reference the session and carry its assignment context', async () => {
+	const originals = {
+		findWithIncludes: assignmentsRepository.findWithIncludes,
+		create: repository.create,
+		publishEventSafely: notificationService.publishEventSafely,
+	};
+	let notification;
+	assignmentsRepository.findWithIncludes = async () => ({
+		id: 22,
+		status: 'assigned',
+		mentor_id: 2,
+		mentee_id: 3,
+		facility_id: 1,
+		cycle_id: 4,
+		thematic_area_id: 5,
+		cycle: { status: 'active' },
+	});
+	repository.create = async (data) => ({ id: 10, ...data });
+	notificationService.publishEventSafely = async (event) => {
+		notification = event;
+		return [];
+	};
+
+	try {
+		await service.createSession(
+			{ assignment_id: 22, mode: EncounterMode.IN_PERSON, status: 'scheduled' },
+			{ id: 1, role: Role.ADMIN },
+		);
+		assert.equal(notification.eventType, 'session.scheduled');
+		assert.equal(notification.referenceType, 'clinical_session');
+		assert.equal(notification.referenceId, 10);
+		assert.deepEqual(
+			[notification.menteeId, notification.assignmentId, notification.thematicAreaId, notification.cycleId],
+			[3, 22, 5, 4],
+		);
+		assert.deepEqual(notification.userIds, [2, 3]);
+	} finally {
+		assignmentsRepository.findWithIncludes = originals.findWithIncludes;
+		repository.create = originals.create;
+		notificationService.publishEventSafely = originals.publishEventSafely;
 	}
 });
 

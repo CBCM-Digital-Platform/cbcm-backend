@@ -10,6 +10,7 @@ const repository = require('../../src/repositories/logbook.repository');
 const LogbookStatus = require('../../src/enums/logbook-status.enum');
 const models = require('../../src/models');
 const { Assignment } = models;
+const notificationService = require('../../src/services/notifications.service');
 
 test('logbook status enum defines valid transitions', () => {
 	assert.strictEqual(LogbookStatus.DRAFT, 'draft');
@@ -393,6 +394,65 @@ test('logbook service allows draft to submitted transition', async () => {
 	} finally {
 		repository.findById = originals.findById;
 		repository.update = originals.update;
+	}
+});
+
+test('logbook notifications reference the entry and include relationship-derived context', async () => {
+	const originals = {
+		findById: repository.findById,
+		update: repository.update,
+		assignmentFindAll: Assignment.findAll,
+		assignmentFindOne: Assignment.findOne,
+		encounterFindOne: models.ClinicalEncounter.findOne,
+		publishEventSafely: notificationService.publishEventSafely,
+	};
+	const events = [];
+	let status = 'draft';
+	const entry = {
+		id: 23,
+		mentee_id: 1,
+		encounter_id: 40,
+		thematic_area_id: 6,
+		mentee: { facility_id: 9 },
+	};
+	repository.findById = async () => ({ ...entry, status });
+	repository.update = async (id, data) => {
+		status = data.status;
+		return true;
+	};
+	Assignment.findAll = async () => [{ mentor_id: 2, facility_id: 9 }];
+	models.ClinicalEncounter.findOne = async () => ({ id: 40, assignment_id: 11 });
+	Assignment.findOne = async () => ({ id: 11, mentee_id: 1, cycle_id: 5, thematic_area_id: 6 });
+	notificationService.publishEventSafely = async (event) => {
+		events.push(event);
+		return [];
+	};
+
+	try {
+		await service.submitLogbook(23, { id: 1, role: 'mentee' });
+		await service.requestRevision(23, { revision_reason: 'Add detail' }, { id: 9, role: 'admin' });
+		status = 'submitted';
+		await service.approveLogbook(23, { id: 9, role: 'admin' });
+
+		assert.deepEqual(events.map((event) => [event.eventType, event.referenceType, event.referenceId]), [
+			['logbook.submitted', 'logbook_entry', 23],
+			['logbook.revision_requested', 'logbook_entry', 23],
+			['logbook.approved', 'logbook_entry', 23],
+		]);
+		assert.ok(events.every((event) => (
+			event.menteeId === 1
+			&& event.assignmentId === 11
+			&& event.thematicAreaId === 6
+			&& event.cycleId === 5
+		)));
+		assert.deepEqual(events.map((event) => event.userIds), [[2], [1], [1]]);
+	} finally {
+		repository.findById = originals.findById;
+		repository.update = originals.update;
+		Assignment.findAll = originals.assignmentFindAll;
+		Assignment.findOne = originals.assignmentFindOne;
+		models.ClinicalEncounter.findOne = originals.encounterFindOne;
+		notificationService.publishEventSafely = originals.publishEventSafely;
 	}
 });
 

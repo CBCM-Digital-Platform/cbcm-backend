@@ -169,6 +169,10 @@ async function createSession(payload, actor) {
 			eventKey: `session:${session.id}:scheduled`,
 			referenceType: 'clinical_session',
 			referenceId: session.id,
+			menteeId: assignment.mentee_id,
+			assignmentId: assignment.id,
+			thematicAreaId: assignment.thematic_area_id,
+			cycleId: assignment.cycle_id,
 			userIds: [session.mentor_id, session.mentee_id],
 			facilityIds: [session.facility_id],
 		});
@@ -250,6 +254,10 @@ async function updateSession(id, payload, actor) {
 			eventKey: `session:${id}:updated:${updated.updated_at || Date.now()}`,
 			referenceType: 'clinical_session',
 			referenceId: id,
+			menteeId: assignment.mentee_id,
+			assignmentId: assignment.id,
+			thematicAreaId: assignment.thematic_area_id,
+			cycleId: assignment.cycle_id,
 			userIds: [updated.mentor_id, updated.mentee_id],
 			facilityIds: [updated.facility_id],
 		});

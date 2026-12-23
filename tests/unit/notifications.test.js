@@ -74,6 +74,10 @@ test('notification list is scoped to the authenticated user and returns the stan
 		title: 'A notice',
 		body: 'Details',
 		isRead: false,
+		menteeId: null,
+		assignmentId: null,
+		thematicAreaId: null,
+		cycleId: null,
 		createdAt: records[0].created_at.toISOString(),
 	}]);
 });
@@ -265,13 +269,52 @@ test('push data carries the notification reference contract', async () => {
 		body: 'You can start your assessment.',
 		reference_type: 'exam_post_test_access_grant',
 		reference_id: 44,
+		mentee_id: 7,
+		assignment_id: 21,
+		thematic_area_id: 2,
+		cycle_id: 3,
 	}]);
 	assert.deepEqual(sent.data, {
 		notificationId: '12',
 		type: 'post_test_authorized',
 		referenceType: 'exam_post_test_access_grant',
 		referenceId: '44',
+		menteeId: '7',
+		assignmentId: '21',
+		thematicAreaId: '2',
+		cycleId: '3',
 	});
+	assert.ok(Object.values(sent.data).every((value) => typeof value === 'string'));
+});
+
+test('notification context is persisted as validated IDs and missing context remains null', async () => {
+	let created;
+	replace(repository, 'createNotifications', async (notifications) => {
+		created = notifications;
+		return notifications;
+	});
+
+	await service.createNotification({
+		userId: 7,
+		type: 'session_scheduled',
+		title: 'Session scheduled',
+		referenceType: 'clinical_session',
+		referenceId: 5,
+		menteeId: '8',
+		assignmentId: 13,
+		thematicAreaId: null,
+	});
+
+	assert.equal(created[0].mentee_id, 8);
+	assert.equal(created[0].assignment_id, 13);
+	assert.equal(created[0].thematic_area_id, null);
+	assert.equal(created[0].cycle_id, null);
+	assert.equal(created[0].reference_type, 'clinical_session');
+	assert.equal(created[0].reference_id, 5);
+	await assert.rejects(
+		service.createNotification({ userId: 7, type: 'event', title: 'Title', menteeId: 0 }),
+		{ statusCode: 400, code: 'VALIDATION_ERROR' },
+	);
 });
 
 test('push dispatch failure does not fail notification creation', async () => {

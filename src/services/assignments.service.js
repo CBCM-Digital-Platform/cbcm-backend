@@ -183,6 +183,10 @@ async function createAssignment(payload, actor) {
 		eventKey: `assignment:${assignment.id}:created`,
 		referenceType: 'assignment',
 		referenceId: assignment.id,
+		menteeId: assignment.mentee_id,
+		assignmentId: assignment.id,
+		thematicAreaId: assignment.thematic_area_id,
+		cycleId: assignment.cycle_id,
 		userIds: [assignment.mentor_id, assignment.mentee_id],
 		facilityIds: [assignment.facility_id],
 	});
@@ -225,6 +229,10 @@ async function updateAssignment(id, payload, actor) {
 		eventKey: `assignment:${id}:updated:${updated.updated_at || Date.now()}`,
 		referenceType: 'assignment',
 		referenceId: id,
+		menteeId: updated.mentee_id,
+		assignmentId: updated.id,
+		thematicAreaId: updated.thematic_area_id,
+		cycleId: updated.cycle_id,
 		userIds: [updated.mentor_id, updated.mentee_id],
 		facilityIds: [updated.facility_id],
 	});
@@ -264,6 +272,10 @@ async function updateAssignmentStatus(id, newStatus, actor) {
 		eventKey: `assignment:${id}:status:${newStatus}`,
 		referenceType: 'assignment',
 		referenceId: id,
+		menteeId: updated.mentee_id,
+		assignmentId: updated.id,
+		thematicAreaId: updated.thematic_area_id,
+		cycleId: updated.cycle_id,
 		userIds: [updated.mentor_id, updated.mentee_id],
 		facilityIds: [updated.facility_id],
 	});
@@ -290,6 +302,10 @@ async function unassignAssignment(id, actor) {
 		eventKey: `assignment:${id}:status:cancelled`,
 		referenceType: 'assignment',
 		referenceId: id,
+		menteeId: updated.mentee_id,
+		assignmentId: updated.id,
+		thematicAreaId: updated.thematic_area_id,
+		cycleId: updated.cycle_id,
 		userIds: [updated.mentor_id, updated.mentee_id],
 		facilityIds: [updated.facility_id],
 	});
