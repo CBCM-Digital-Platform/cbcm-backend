@@ -23,7 +23,6 @@ const settingsRoutes = require('./settings.routes');
 const uploadsRoutes = require('./uploads.routes');
 const resourcesRoutes = require('./resources.routes');
 const newsRoutes = require('./news.routes');
-const landingPageRoutes = require('./landing-page.routes');
 const aiAssistantRoutes = require('./ai-assistant.routes');
 const examsRoutes = require('./exams.routes');
 
@@ -51,7 +50,6 @@ router.use('/settings', settingsRoutes);
 router.use('/uploads', uploadsRoutes);
 router.use('/resources', resourcesRoutes);
 router.use('/news', newsRoutes);
-router.use('/landing-page', landingPageRoutes);
 router.use('/ai', aiAssistantRoutes);
 router.use('/exams', examsRoutes);
 

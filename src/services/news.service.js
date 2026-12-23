@@ -67,6 +67,7 @@ function buildListResult(rows, count, pagination, mapItem) {
 async function listPublicNews({ page = DEFAULT_PAGE, limit = DEFAULT_LIMIT, category } = {}) {
 	const pagination = buildPagination(page, limit);
 	const where = {
+		record_type: 'article',
 		status: NewsStatus.PUBLISHED,
 		published_at: { [Op.lte]: new Date() },
 	};
@@ -91,7 +92,7 @@ async function getPublicNews(identifier) {
 
 async function listAdminNews({ page = DEFAULT_PAGE, limit = DEFAULT_LIMIT, status, search } = {}) {
 	const pagination = buildPagination(page, limit);
-	const where = {};
+	const where = { record_type: 'article' };
 	if (status) where.status = status;
 	if (search) {
 		where[Op.and] = Sequelize.where(

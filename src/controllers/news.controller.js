@@ -1,5 +1,6 @@
 const { matchedData } = require('express-validator');
 const service = require('../services/news.service');
+const landingPageService = require('../services/landing-page.service');
 const { successResponse } = require('../utils/response.util');
 const controllerError = require('../utils/controller-error.util');
 
@@ -57,4 +58,31 @@ async function destroy(req, res) {
 	}
 }
 
-module.exports = { listPublic, getPublic, listAdmin, create, update, destroy };
+async function getLandingPage(req, res) {
+	res.set('Cache-Control', 'no-store');
+	try {
+		return successResponse(res, 200, await landingPageService.getLandingPage());
+	} catch (error) {
+		return controllerError(res, error, 'Unable to load landing page content.');
+	}
+}
+
+async function updateLandingPage(req, res) {
+	try {
+		const { content } = matchedData(req, { locations: ['body'] });
+		return successResponse(res, 200, await landingPageService.updateLandingPage(content, req.user));
+	} catch (error) {
+		return controllerError(res, error, 'Unable to update landing page content.');
+	}
+}
+
+module.exports = {
+	listPublic,
+	getPublic,
+	listAdmin,
+	create,
+	update,
+	destroy,
+	getLandingPage,
+	updateLandingPage,
+};

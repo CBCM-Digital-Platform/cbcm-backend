@@ -4,6 +4,7 @@ const controller = require('../controllers/news.controller');
 const authenticate = require('../middlewares/auth/authenticate.middleware');
 const requireRole = require('../middlewares/auth/require-role.middleware');
 const { SYSTEM_ADMIN_ROLES } = require('../constants/roles.constants');
+const { updateLandingPageValidation } = require('../validators/landing-page.validator');
 const {
 	createNewsValidation,
 	updateNewsValidation,
@@ -79,6 +80,105 @@ function validateRequest(req, res, next) {
  *         description: Invalid query parameters
  */
 router.get('/', publicNewsListValidation, validateRequest, controller.listPublic);
+
+/**
+ * @openapi
+ * /api/v1/news/landing-page:
+ *   get:
+ *     summary: Get the public landing-page content
+ *     description: Returns the complete landing-page content, ordered sections, and currently published news articles. No authentication is required.
+ *     tags: [News]
+ *     responses:
+ *       200:
+ *         description: Landing-page content
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/LandingPageResponse'
+ */
+router.get('/landing-page', controller.getLandingPage);
+
+/**
+ * @openapi
+ * /api/v1/news/admin/landing-page:
+ *   get:
+ *     summary: Get landing-page content for administration
+ *     description: System administrator only. Returns the editable landing-page sections and their order. Published news items are included from the News module.
+ *     tags: [News]
+ *     security:
+ *       - bearerAuth: []
+ *     responses:
+ *       200:
+ *         description: Landing-page content
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/LandingPageResponse'
+ *       401:
+ *         description: Authentication required
+ *       403:
+ *         description: System administrator role required
+ *   patch:
+ *     summary: Partially update landing-page content and section order
+ *     description: System administrator only. Merges supplied fields into the existing landing page. Omitted object fields are preserved; supplied arrays replace the whole array, allowing cards to be added, reordered, or removed. Published News articles are managed through the existing News create, update/publish, and delete endpoints.
+ *     tags: [News]
+ *     security:
+ *       - bearerAuth: []
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [content]
+ *             additionalProperties: false
+ *             properties:
+ *               content:
+ *                 $ref: '#/components/schemas/LandingPageContentPatch'
+ *             example:
+ *               content:
+ *                 hero:
+ *                   title: Updated landing-page headline
+ *                 how_it_works:
+ *                   cards:
+ *                     - id: new-step
+ *                       step: Step 04
+ *                       status: New
+ *                       category: Learning
+ *                       title: New landing-page card
+ *                       description: A newly added card.
+ *                       image_url: /uploads/new-step.png
+ *                       image_alt: New learning step
+ *                       features: [Editable content]
+ *     responses:
+ *       200:
+ *         description: Updated landing-page content
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/LandingPageResponse'
+ *       400:
+ *         description: Validation error
+ *       401:
+ *         description: Authentication required
+ *       403:
+ *         description: System administrator role required
+ */
+router.get(
+	'/admin/landing-page',
+	authenticate,
+	requireRole(SYSTEM_ADMIN_ROLES),
+	controller.getLandingPage
+);
+
+router.patch(
+	'/admin/landing-page',
+	authenticate,
+	requireRole(SYSTEM_ADMIN_ROLES),
+	updateLandingPageValidation,
+	validateRequest,
+	controller.updateLandingPage
+);
 
 /**
  * @openapi

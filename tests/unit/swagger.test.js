@@ -325,6 +325,44 @@ describe('Swagger / OpenAPI Configuration Validation', () => {
 		assert.deepEqual(missing, [], `Undocumented registered routes: ${missing.join(', ')}`);
 	});
 
+	it('documents landing-page content under News routes and system administrator authorization', () => {
+		const { swaggerSpec } = require('../../src/config/swagger');
+		const collection = swaggerSpec.paths['/api/v1/news/landing-page'];
+		const admin = swaggerSpec.paths['/api/v1/news/admin/landing-page'];
+
+		assert.ok(collection.get);
+		assert.ok(admin.get && admin.patch);
+		assert.equal(collection.get.security, undefined);
+		assert.deepEqual(admin.get.security, [{ bearerAuth: [] }]);
+		assert.deepEqual(admin.patch.security, [{ bearerAuth: [] }]);
+		assert.deepEqual(admin.patch.requestBody.content['application/json'].schema.properties.content, {
+			$ref: '#/components/schemas/LandingPageContentPatch',
+		});
+		assert.equal(admin.patch.responses['200'].content['application/json'].schema.$ref, '#/components/schemas/LandingPageResponse');
+		assert.equal(collection.get.responses['200'].content['application/json'].schema.$ref, '#/components/schemas/LandingPageResponse');
+		assert.match(admin.patch.description, /Omitted object fields are preserved/);
+		assert.match(admin.patch.description, /arrays replace the whole array/);
+	});
+
+	it('groups landing-page editing and news CRUD under the News Swagger tag', () => {
+		const { swaggerSpec } = require('../../src/config/swagger');
+		const tags = swaggerSpec.tags.map((tag) => tag.name);
+		const newsCollection = swaggerSpec.paths['/api/v1/news'];
+		const newsAdmin = swaggerSpec.paths['/api/v1/news/admin'];
+		const newsItem = swaggerSpec.paths['/api/v1/news/{id}'];
+		const landingAdmin = swaggerSpec.paths['/api/v1/news/admin/landing-page'];
+
+		assert.ok(tags.includes('News'));
+		assert.equal(tags.includes('Landing Page'), false);
+		assert.ok(landingAdmin.get && landingAdmin.patch);
+		assert.ok(newsCollection.get && newsCollection.post);
+		assert.ok(newsAdmin.get);
+		assert.ok(newsItem.get && newsItem.patch && newsItem.delete);
+		assert.deepEqual(newsCollection.post.security, [{ bearerAuth: [] }]);
+		assert.deepEqual(newsItem.patch.security, [{ bearerAuth: [] }]);
+		assert.deepEqual(newsItem.delete.security, [{ bearerAuth: [] }]);
+	});
+
 	it('documents passing-rule role security, schemas, and soft-deactivation response', () => {
 		const raw = fs.readFileSync(specPath, 'utf8');
 		const doc = yaml.load(raw);

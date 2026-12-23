@@ -43,6 +43,352 @@ components:
           type: object
         meta:
           type: object
+    LandingPageLink:
+      type: object
+      additionalProperties: false
+      required: [id, label, href, enabled]
+      properties:
+        id: { type: string }
+        label: { type: string }
+        href: { type: string, description: 'Local path, #anchor, or HTTP(S) URL' }
+        enabled: { type: boolean }
+    LandingPageTextEntry:
+      type: object
+      additionalProperties: false
+      required: [title, description]
+      properties:
+        title: { type: string }
+        description: { type: string }
+    LandingPageContent:
+      type: object
+      additionalProperties: false
+      required: [section_order, navigation, hero, how_it_works, news_section, roles, impact, footer]
+      properties:
+        section_order:
+          type: array
+          description: Display order for the landing-page sections.
+          items:
+            type: string
+            enum: [hero, how_it_works, news, roles, impact, footer]
+        navigation:
+          type: object
+          additionalProperties: false
+          required: [logo_url, logo_alt, brand_label, login_button_label, items]
+          properties:
+            logo_url: { type: string, description: Local/public image path or HTTP(S) URL }
+            logo_alt: { type: string }
+            brand_label: { type: string }
+            login_button_label: { type: string }
+            items:
+              type: array
+              items: { $ref: '#/components/schemas/LandingPageLink' }
+        hero:
+          type: object
+          additionalProperties: false
+          required: [title, highlight, description, image_url, image_alt, login_button_label, explore_button_label]
+          properties:
+            title: { type: string }
+            highlight: { type: string }
+            description: { type: string }
+            image_url: { type: string, description: Local/public image path or HTTP(S) URL }
+            image_alt: { type: string }
+            login_button_label: { type: string }
+            explore_button_label: { type: string }
+        how_it_works:
+          type: object
+          additionalProperties: false
+          required: [eyebrow, title, highlight, description, cards]
+          properties:
+            eyebrow: { type: string }
+            title: { type: string }
+            highlight: { type: string }
+            description: { type: string }
+            cards:
+              type: array
+              items:
+                type: object
+                additionalProperties: false
+                required: [id, step, status, category, title, description, image_url, image_alt, features]
+                properties:
+                  id: { type: string }
+                  step: { type: string }
+                  status: { type: string }
+                  category: { type: string }
+                  title: { type: string }
+                  description: { type: string }
+                  image_url: { type: string }
+                  image_alt: { type: string }
+                  features: { type: array, items: { type: string } }
+        news_section:
+          type: object
+          additionalProperties: false
+          required: [enabled, title, highlight, description, items]
+          properties:
+            enabled: { type: boolean }
+            title: { type: string }
+            highlight: { type: string }
+            description: { type: string }
+            items:
+              type: array
+              maxItems: 50
+              items:
+                type: object
+                additionalProperties: false
+                required: [id, title, summary, content, cover_image_url, category, published_at]
+                properties:
+                  id: { type: string }
+                  title: { type: string }
+                  summary: { type: string }
+                  content: { type: string }
+                  cover_image_url: { type: string, description: Local/public image path or HTTP(S) URL }
+                  category: { type: string }
+                  published_at: { type: string, description: ISO 8601 date-time or empty string }
+        roles:
+          type: object
+          additionalProperties: false
+          required: [eyebrow, title, highlight, description, cards]
+          properties:
+            eyebrow: { type: string }
+            title: { type: string }
+            highlight: { type: string }
+            description: { type: string }
+            cards:
+              type: array
+              items:
+                type: object
+                additionalProperties: false
+                required: [id, label, eyebrow, title, description, image_url, image_alt, caption, subcaption, highlights, feature_cards]
+                properties:
+                  id: { type: string }
+                  label: { type: string }
+                  eyebrow: { type: string }
+                  title: { type: string }
+                  description: { type: string }
+                  image_url: { type: string }
+                  image_alt: { type: string }
+                  caption: { type: string }
+                  subcaption: { type: string }
+                  highlights:
+                    type: array
+                    items: { $ref: '#/components/schemas/LandingPageTextEntry' }
+                  feature_cards:
+                    type: array
+                    items: { $ref: '#/components/schemas/LandingPageTextEntry' }
+        impact:
+          type: object
+          additionalProperties: false
+          required: [eyebrow, title, description, stats, cta]
+          properties:
+            eyebrow: { type: string }
+            title: { type: string }
+            description: { type: string }
+            stats:
+              type: array
+              items:
+                type: object
+                additionalProperties: false
+                required: [id, value, suffix, label, description]
+                properties:
+                  id: { type: string }
+                  value: { type: number, minimum: 0 }
+                  suffix: { type: string }
+                  label: { type: string }
+                  description: { type: string }
+            cta:
+              type: object
+              additionalProperties: false
+              required: [eyebrow, title, description, button_label]
+              properties:
+                eyebrow: { type: string }
+                title: { type: string }
+                description: { type: string }
+                button_label: { type: string }
+        footer:
+          type: object
+          additionalProperties: false
+          required: [logo_url, logo_alt, brand_label, tagline, login_link_label, links, copyright, legal_note]
+          properties:
+            logo_url: { type: string, description: Local/public image path or HTTP(S) URL }
+            logo_alt: { type: string }
+            brand_label: { type: string }
+            tagline: { type: string }
+            login_link_label: { type: string }
+            links:
+              type: array
+              items: { $ref: '#/components/schemas/LandingPageLink' }
+            copyright: { type: string }
+            legal_note: { type: string }
+    LandingPageContentPatch:
+      type: object
+      minProperties: 1
+      additionalProperties: false
+      description: Partial recursive update. Omitted object fields remain unchanged; supplied arrays replace the full array.
+      properties:
+        section_order:
+          type: array
+          description: Supply the complete desired section order.
+          items:
+            type: string
+            enum: [hero, how_it_works, news, roles, impact, footer]
+        navigation:
+          type: object
+          additionalProperties: false
+          properties:
+            logo_url: { type: string }
+            logo_alt: { type: string }
+            brand_label: { type: string }
+            login_button_label: { type: string }
+            items:
+              type: array
+              items: { $ref: '#/components/schemas/LandingPageLink' }
+        hero:
+          type: object
+          additionalProperties: false
+          properties:
+            title: { type: string }
+            highlight: { type: string }
+            description: { type: string }
+            image_url: { type: string }
+            image_alt: { type: string }
+            login_button_label: { type: string }
+            explore_button_label: { type: string }
+        how_it_works:
+          type: object
+          additionalProperties: false
+          properties:
+            eyebrow: { type: string }
+            title: { type: string }
+            highlight: { type: string }
+            description: { type: string }
+            cards:
+              type: array
+              description: Supply the complete desired card list to add, edit, reorder, or remove cards.
+              items:
+                type: object
+                additionalProperties: false
+                required: [id, step, status, category, title, description, image_url, image_alt, features]
+                properties:
+                  id: { type: string }
+                  step: { type: string }
+                  status: { type: string }
+                  category: { type: string }
+                  title: { type: string }
+                  description: { type: string }
+                  image_url: { type: string }
+                  image_alt: { type: string }
+                  features: { type: array, items: { type: string } }
+        news_section:
+          type: object
+          additionalProperties: false
+          properties:
+            enabled: { type: boolean }
+            title: { type: string }
+            highlight: { type: string }
+            description: { type: string }
+            items:
+              type: array
+              description: Custom news cards; published News CRUD articles are added dynamically.
+              items:
+                type: object
+                additionalProperties: false
+                required: [id, title, summary, content, cover_image_url, category, published_at]
+                properties:
+                  id: { type: string }
+                  title: { type: string }
+                  summary: { type: string }
+                  content: { type: string }
+                  cover_image_url: { type: string }
+                  category: { type: string }
+                  published_at: { type: string }
+        roles:
+          type: object
+          additionalProperties: false
+          properties:
+            eyebrow: { type: string }
+            title: { type: string }
+            highlight: { type: string }
+            description: { type: string }
+            cards:
+              type: array
+              description: Supply the complete desired card list to add, edit, reorder, or remove cards.
+              items:
+                type: object
+                additionalProperties: false
+                required: [id, label, eyebrow, title, description, image_url, image_alt, caption, subcaption, highlights, feature_cards]
+                properties:
+                  id: { type: string }
+                  label: { type: string }
+                  eyebrow: { type: string }
+                  title: { type: string }
+                  description: { type: string }
+                  image_url: { type: string }
+                  image_alt: { type: string }
+                  caption: { type: string }
+                  subcaption: { type: string }
+                  highlights:
+                    type: array
+                    items: { $ref: '#/components/schemas/LandingPageTextEntry' }
+                  feature_cards:
+                    type: array
+                    items: { $ref: '#/components/schemas/LandingPageTextEntry' }
+        impact:
+          type: object
+          additionalProperties: false
+          properties:
+            eyebrow: { type: string }
+            title: { type: string }
+            description: { type: string }
+            stats:
+              type: array
+              description: Supply the complete desired stat list.
+              items:
+                type: object
+                additionalProperties: false
+                required: [id, value, suffix, label, description]
+                properties:
+                  id: { type: string }
+                  value: { type: number, minimum: 0 }
+                  suffix: { type: string }
+                  label: { type: string }
+                  description: { type: string }
+            cta:
+              type: object
+              additionalProperties: false
+              properties:
+                eyebrow: { type: string }
+                title: { type: string }
+                description: { type: string }
+                button_label: { type: string }
+        footer:
+          type: object
+          additionalProperties: false
+          properties:
+            logo_url: { type: string }
+            logo_alt: { type: string }
+            brand_label: { type: string }
+            tagline: { type: string }
+            login_link_label: { type: string }
+            links:
+              type: array
+              items: { $ref: '#/components/schemas/LandingPageLink' }
+            copyright: { type: string }
+            legal_note: { type: string }
+    LandingPageResponse:
+      type: object
+      required: [success, data]
+      properties:
+        success:
+          type: boolean
+          example: true
+        data:
+          type: object
+          required: [content, updated_at]
+          properties:
+            content:
+              $ref: '#/components/schemas/LandingPageContent'
+            updated_at:
+              type: string
+              format: date-time
     LoginRequest:
       type: object
       required:
@@ -3975,6 +4321,8 @@ tags:
     description: Versioned practical assessment checklist templates managed by Super Admin and evaluated by mentors
   - name: Sessions
     description: Clinical encounter sessions, scheduling, notes, and virtual rooms
+  - name: News
+    description: Public published-news reads and Super Admin article creation, editing, publishing, and deletion
 paths:
   /api/v1/users/me:
     get:
@@ -9174,3 +9522,82 @@ paths:
           description: Super Admin role required
         '404':
           description: News article not found
+  /api/v1/news/landing-page:
+    get:
+      summary: Get the public landing-page content
+      description: Returns the complete landing-page document, ordered sections, and currently published news articles. No authentication is required.
+      tags:
+        - News
+      responses:
+        '200':
+          description: Landing-page content
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LandingPageResponse'
+  /api/v1/news/admin/landing-page:
+    get:
+      summary: Get landing-page content for administration
+      description: System administrator only. Returns editable landing-page sections and their order. Published news items are included from the existing News module.
+      tags:
+        - News
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Landing-page content
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LandingPageResponse'
+        '401':
+          description: Authentication required
+        '403':
+          description: System administrator role required
+    patch:
+      summary: Partially update landing-page content and section order
+      description: System administrator only. Merges supplied fields into the existing landing page. Omitted object fields are preserved; supplied arrays replace the whole array, allowing cards to be added, reordered, or removed. Manage published news through the existing News create, update/publish, and delete endpoints.
+      tags:
+        - News
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - content
+              additionalProperties: false
+              properties:
+                content:
+                  $ref: '#/components/schemas/LandingPageContentPatch'
+              example:
+                content:
+                  hero:
+                    title: Updated landing-page headline
+                  how_it_works:
+                    cards:
+                      - id: new-step
+                        step: Step 04
+                        status: New
+                        category: Learning
+                        title: New landing-page card
+                        description: A newly added card.
+                        image_url: /uploads/new-step.png
+                        image_alt: New learning step
+                        features: [Editable content]
+      responses:
+        '200':
+          description: Updated landing-page content
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LandingPageResponse'
+        '400':
+          description: Validation error
+        '401':
+          description: Authentication required
+        '403':
+          description: System administrator role required
