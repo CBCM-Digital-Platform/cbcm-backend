@@ -3,6 +3,7 @@ const AppError = require('../errors/app-error');
 const Role = require('../enums/role.enum');
 const { SYSTEM_ADMIN_ROLES } = require('../constants/roles.constants');
 const notificationService = require('./notifications.service');
+const aiMaterialIngestion = require('./ai-material-ingestion.service');
 const resourceProgressService = require('./learning-resource-progress.service');
 const { Op } = require('sequelize');
 
@@ -120,6 +121,9 @@ const updateModule = async (moduleId, payload = {}, actor) => {
 	}
 	payload = normalizePublicationPayload(payload);
 	const module = await repository.updateModule(moduleId, payload);
+	// Module publication state gates AI retrieval of its resources; keep the
+	// knowledge base in sync whenever a module is updated.
+	aiMaterialIngestion.scheduleModuleSync(moduleId);
 	if (!isModulePublishedAndAuthorized(previousModule) && isModulePublishedAndAuthorized(module)) {
 		await notificationService.publishEventSafely({
 			eventType: 'learning.module_access_granted',
@@ -135,7 +139,9 @@ const updateModule = async (moduleId, payload = {}, actor) => {
 const deleteModule = async (moduleId, actor) => {
 	await ensureModule(moduleId);
 	assertSystemAdminModuleManagement(actor);
-	return repository.deleteModule(moduleId);
+	const result = await repository.deleteModule(moduleId);
+	aiMaterialIngestion.scheduleModuleSync(moduleId);
+	return result;
 };
 
 const getMyModules = async (menteeId) => {

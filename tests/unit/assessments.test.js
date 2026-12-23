@@ -12,18 +12,14 @@ const assignmentsRepository = require('../../src/repositories/assignments.reposi
 const learningRepository = require('../../src/repositories/learning.repository');
 const progressService = require('../../src/services/progress.service');
 const passingRulesService = require('../../src/services/assessment-passing-rules.service');
-<<<<<<< HEAD
-const learningRepository = require('../../src/repositories/learning.repository');
 const notificationService = require('../../src/services/notifications.service');
-=======
 const certificatesService = require('../../src/services/certificates.service');
->>>>>>> d2fcc75724bf73d54ea5d5b8f69d3b538e4db94f
 const AssessmentStatus = require('../../src/enums/assessment-status.enum');
 
 const defaultCertificateIssuance = async () => ({ status: 'not_eligible', issued: false, eligible: false });
 certificatesService.issueCertificateForAssessment = defaultCertificateIssuance;
 
-function stubActivePassingRule(rule = { id: 1, cycle_id: null, thematic_area_id: null, pre_test_threshold: 70, post_test_threshold: 80, practical_threshold: 3, is_active: true }) {
+function stubActivePassingRule(rule = { id: 1, cycle_id: null, thematic_area_id: null, pre_test_threshold: 70, post_test_threshold: 80, practical_threshold: 60, is_active: true }) {
 	const original = passingRulesService.getActivePassingRule;
 	passingRulesService.getActivePassingRule = async () => rule;
 	return () => { passingRulesService.getActivePassingRule = original; };
@@ -31,7 +27,6 @@ function stubActivePassingRule(rule = { id: 1, cycle_id: null, thematic_area_id:
 const models = require('../../src/models');
 const { Assignment } = models;
 
-<<<<<<< HEAD
 test('submitted practical results notify both scoped participants with the persisted result ID after commit', async () => {
   const assessment = {
     id: 30,
@@ -96,7 +91,7 @@ test('submitted practical results notify both scoped participants with the persi
   };
   learningRepository.hasActiveModuleAssignment = async () => true;
   learningRepository.hasModuleMentorAccess = async () => true;
-  passingRulesService.getActivePassingRule = async () => ({ practical_threshold: 3 });
+  passingRulesService.getActivePassingRule = async () => ({ practical_threshold: 60 });
   passingRulesService.ruleThresholds = () => ({ practical: 3 });
   notificationService.publishEventForActiveAssignment = async (event) => {
     assert.equal(committed, true);
@@ -150,12 +145,10 @@ test('submitted practical results notify both scoped participants with the persi
     notificationService.publishEventForActiveAssignment = originals.publishEventForActiveAssignment;
   }
 });
-=======
 // Default practical-evaluation lookups to "no module grants / no results" so
 // finalization tests exercise the legacy practical path without a database.
 learningRepository.listProgressForMentee = async () => [];
 models.AssessmentPracticalResult.findAll = async () => [];
->>>>>>> d2fcc75724bf73d54ea5d5b8f69d3b538e4db94f
 
 test('assessment status enum defines valid transitions', () => {
 	assert.strictEqual(AssessmentStatus.DRAFT, 'draft');

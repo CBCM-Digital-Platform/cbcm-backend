@@ -67,16 +67,16 @@ const registerValidation = [
   body('role').isIn(USER_ROLES).withMessage('A supported role is required.'),
   body('facility_id').optional().isInt({ min: 1 }).withMessage('Facility id must be positive integer.'),
   body('thematic_area_id').optional({ nullable: true }).isInt({ min: 1 }).withMessage('Thematic area id must be a positive integer.').toInt(),
+  body('phone').optional({ nullable: true }).isLength({ min: 7 }).withMessage('Phone number is invalid.'),
+  body('highest_qualification').optional({ nullable: true }).isLength({ min: 2 }).withMessage('Highest qualification is invalid.'),
+  body('training_status').optional({ nullable: true }).isLength({ min: 2 }).withMessage('Training status is invalid.'),
+  body('avatar_url').optional({ nullable: true }).isURL().withMessage('Avatar URL is invalid.'),
   body('must_change_password').optional().isBoolean().toBoolean(),
 ];
 
 const updateProfileValidation = [
   body('full_name').optional().trim().isLength({ min: 2 }).withMessage('Full name must be at least 2 characters.'),
   body('phone').optional().isLength({ min: 7 }).withMessage('Phone number is invalid.'),
-  body('highest_qualification').optional().isLength({ min: 2 }).withMessage('Highest qualification is invalid.'),
-  body('training_status').optional().isLength({ min: 2 }).withMessage('Training status is invalid.'),
-  body('avatar_url').optional().isURL().withMessage('Avatar URL is invalid.'),
-  body('thematic_area_id').optional({ nullable: true }).isInt({ min: 1 }).withMessage('Thematic area id must be a positive integer.').toInt(),
 ];
 
 const preferencesValidation = [
@@ -101,6 +101,20 @@ const updateUserStatusValidation = [
   body('status').isIn(allowedStatuses).withMessage('Unsupported account status.'),
 ];
 
+const updateUserByAdminValidation = [
+  ...userIdValidation,
+  body('full_name').optional().trim().isLength({ min: 2 }).withMessage('Full name must be at least 2 characters.'),
+  body('email').optional().isEmail().withMessage('A valid email is required.'),
+  body('password').optional().isLength({ min: 8 }).withMessage('Password must be at least 8 characters.'),
+  body('role').optional().isIn(USER_ROLES).withMessage('A supported role is required.'),
+  body('facility_id').optional({ nullable: true }).isInt({ min: 1 }).withMessage('Facility id must be a positive integer.').toInt(),
+  body('phone').optional({ nullable: true }).isLength({ min: 7 }).withMessage('Phone number is invalid.'),
+  body('highest_qualification').optional({ nullable: true }).isLength({ min: 2 }).withMessage('Highest qualification is invalid.'),
+  body('training_status').optional({ nullable: true }).isLength({ min: 2 }).withMessage('Training status is invalid.'),
+  body('avatar_url').optional({ nullable: true }).isURL().withMessage('Avatar URL is invalid.'),
+  body('thematic_area_id').optional({ nullable: true }).isInt({ min: 1 }).withMessage('Thematic area id must be a positive integer.').toInt(),
+];
+
 module.exports = {
   loginValidation,
   refreshTokenValidation,
@@ -116,4 +130,5 @@ module.exports = {
   listUsersValidation,
   userIdValidation,
   updateUserStatusValidation,
+  updateUserByAdminValidation,
 };

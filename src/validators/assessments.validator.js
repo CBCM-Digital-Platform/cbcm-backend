@@ -42,7 +42,7 @@ const setChecklistItemsValidation = [
 	body('checklist_items').isArray().withMessage('Checklist items must be an array.'),
 	body('checklist_items.*.item').trim().notEmpty().withMessage('Each checklist item must have a non-empty value.'),
 	body('checklist_items.*.checked').isBoolean().withMessage('Each checklist item must have a boolean checked value.'),
-	body('checklist_items.*.score').optional().isInt({ min: 0, max: 4 }).withMessage('Score must be an integer between 0 and 4.'),
+	body('checklist_items.*.score').optional().isInt({ min: 0, max: 5 }).withMessage('Score must be an integer between 0 and 5.'),
 	body('checklist_items.*.required').optional().isBoolean().withMessage('Required must be a boolean.'),
 ];
 
@@ -81,7 +81,7 @@ const practicalEvaluationValidation = [
 	body('items.*.checklist_item_id').isInt({ min: 1 }).withMessage('Each item must reference a checklist_item_id.').toInt(),
 	body(['responses.*.status', 'items.*.status']).optional().isIn(['performed_correctly', 'needs_improvement', 'not_observed', 'not_applicable']).withMessage('Response status must be performed_correctly, needs_improvement, not_observed, or not_applicable.'),
 	body(['responses.*.rating', 'items.*.rating']).optional({ nullable: true }).isIn(['EXCELLENT', 'VERY_GOOD', 'GOOD', 'SATISFACTORY', 'POOR']).withMessage('Rating must be one of: EXCELLENT, VERY_GOOD, GOOD, SATISFACTORY, POOR.'),
-	body('responses.*.score').optional({ nullable: true }).isInt({ min: 0, max: 4 }).withMessage('Item score must be an integer between 0 and 4.'),
+	body('responses.*.score').optional({ nullable: true }).isInt({ min: 0, max: 5 }).withMessage('Item score must be an integer between 0 and 5.'),
 	body('items.*.score').optional({ nullable: true }).isInt({ min: 0, max: 4 }).withMessage('Item score must be an integer between 0 and 4.'),
 	body('responses.*.comment').optional({ nullable: true }).isString().isLength({ max: 5000 }).withMessage('comment must be a string up to 5000 characters.'),
 	body('items.*.comment').optional({ nullable: true }).isString().isLength({ max: 5000 }).withMessage('comment must be a string up to 5000 characters.'),

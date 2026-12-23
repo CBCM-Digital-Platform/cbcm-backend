@@ -55,7 +55,7 @@ function setup(rows = [assessment()]) {
 	models.sequelize.transaction = async (callback) => callback({ LOCK: { UPDATE: 'UPDATE' } });
 	passingRulesService.getActivePassingRule = async (cycleId, thematicAreaId) => {
 		captured.thresholdScope = [cycleId, thematicAreaId];
-		return { id: 9, post_test_threshold: 80, pre_test_threshold: 70, practical_threshold: 3 };
+		return { id: 9, post_test_threshold: 80, pre_test_threshold: 70, practical_threshold: 60 };
 	};
 	examsRepository.findExamByScope = async (scope) => {
 		captured.examScope = scope;

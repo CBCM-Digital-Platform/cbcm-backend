@@ -214,6 +214,36 @@ async function listDocumentChunks(req, res) {
 	}
 }
 
+async function getIndexingSummary(req, res) {
+	try {
+		const data = await documentService.getIndexingSummary(req.user);
+		return successResponse(res, 200, data);
+	} catch (error) {
+		return controllerError(res, error, FALLBACK);
+	}
+}
+
+async function backfillLearningMaterials(req, res) {
+	try {
+		const data = await documentService.backfillLearningMaterials(req.user, {
+			limit: req.body?.limit ?? req.query.limit,
+			offset: req.body?.offset ?? req.query.offset,
+		});
+		return successResponse(res, 200, data);
+	} catch (error) {
+		return controllerError(res, error, FALLBACK);
+	}
+}
+
+async function rebuildExamQuestionIndex(req, res) {
+	try {
+		const data = await documentService.rebuildExamQuestionIndex(req.user);
+		return successResponse(res, 200, data);
+	} catch (error) {
+		return controllerError(res, error, FALLBACK);
+	}
+}
+
 // ---------- RAG diagnostics ----------
 
 async function searchKnowledge(req, res) {
@@ -280,6 +310,9 @@ module.exports = {
 	archiveDocument,
 	ingestDocument,
 	listDocumentChunks,
+	getIndexingSummary,
+	backfillLearningMaterials,
+	rebuildExamQuestionIndex,
 	searchKnowledge,
 	usage,
 };

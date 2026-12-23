@@ -11,6 +11,7 @@ const {
 	parseFeedback,
 	parseDocumentMetadata,
 	parseSearchQuery,
+	parseBackfillRequest,
 	parseId,
 } = require('../validators/ai-assistant.validator');
 
@@ -288,6 +289,16 @@ router.delete('/conversations/:id', controller.validateParamId, controller.archi
  *       model, and a safe abstention is returned when no candidate passes.
  *       The response includes citations referencing the retrieved document
  *       chunks and the actual model that produced the accepted answer.
+ *       Retrieval covers all published and authorized learning materials:
+ *       mentees retrieve globally across thematic areas and modules (their
+ *       current assignments are only used for scope-awareness notes), while
+ *       mentor and facility-admin scopes remain restricted. Examination
+ *       content is excluded from the knowledge context for every role. When the
+ *       question semantically matches an indexed examination question, the
+ *       response switches to conceptual-guidance mode: the assistantMessage
+ *       includes questionClassification='protected_exam_related',
+ *       directAnswerAllowed=false and responseMode='conceptual_guidance',
+ *       and no answer or answer key is ever revealed.
  *       Rate limited.
  *     tags: [AI Assistant]
  *     security:
@@ -352,6 +363,15 @@ router.delete('/conversations/:id', controller.validateParamId, controller.archi
  *                         verificationModel: { type: string, nullable: true }
  *                         fallbackUsed: { type: boolean }
  *                         generationAttempts: { type: integer }
+ *                         questionClassification:
+ *                           type: string
+ *                           nullable: true
+ *                           enum: [protected_exam_related]
+ *                           description: Present when the question matches a protected examination question.
+ *                         directAnswerAllowed: { type: boolean, nullable: true }
+ *                         responseMode: { type: string, nullable: true, enum: [conceptual_guidance] }
+ *                         examStage: { type: string, nullable: true, enum: [PRE_TEST, POST_TEST] }
+ *                         matchScore: { type: number, nullable: true }
  *                         createdAt: { type: string, format: date-time }
  *                     sources:
  *                       type: array
@@ -498,7 +518,12 @@ router.post(
  * /api/v1/ai/knowledge/documents:
  *   get:
  *     summary: List knowledge documents
- *     description: Paginated list of AI knowledge documents with optional filters. Admin only.
+ *     description: >-
+ *       Paginated list of AI knowledge documents with optional filters.
+ *       Includes both manually uploaded knowledge documents
+ *       (source_type='manual') and documents automatically synced from
+ *       published learning materials (source_type='learning_material').
+ *       Admin only.
  *     tags: [AI Knowledge]
  *     security:
  *       - bearerAuth: []
@@ -518,6 +543,12 @@ router.post(
  *       - in: query
  *         name: language
  *         schema: { type: string }
+ *       - in: query
+ *         name: source_type
+ *         schema: { type: string, enum: [manual, learning_material] }
+ *       - in: query
+ *         name: source_kind
+ *         schema: { type: string, example: resource }
  *     responses:
  *       200:
  *         description: Paginated documents
@@ -804,6 +835,85 @@ router.post(
 	},
 	controller.searchKnowledge
 );
+
+/**
+ * @openapi
+ * /api/v1/ai/knowledge/indexing-summary:
+ *   get:
+ *     summary: AI indexing summary
+ *     description: >-
+ *       Aggregates ingestion status across manual knowledge documents and
+ *       automatically synced learning materials, grouped by source type and
+ *       status/processing state. Super admin only.
+ *     tags: [AI Knowledge]
+ *     security:
+ *       - bearerAuth: []
+ *     responses:
+ *       200:
+ *         description: Indexing status counts per source type
+ *       401:
+ *         description: Authentication required
+ *       403:
+ *         description: Super admin role required
+ */
+router.get('/knowledge/indexing-summary', requireRole(SYSTEM_ADMIN_ROLES), controller.getIndexingSummary);
+
+/**
+ * @openapi
+ * /api/v1/ai/knowledge/backfill:
+ *   post:
+ *     summary: Backfill learning materials into AI knowledge
+ *     description: >-
+ *       Indexes previously published learning materials (module contents and
+ *       resources) that were uploaded before automatic ingestion existed.
+ *       Processes a batch of materials, reusing existing file records without
+ *       re-uploading. Resumable: already-indexed materials short-circuit.
+ *       Super admin only.
+ *     tags: [AI Knowledge]
+ *     security:
+ *       - bearerAuth: []
+ *     requestBody:
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             properties:
+ *               limit: { type: integer, minimum: 1, maximum: 200, default: 50 }
+ *               offset: { type: integer, minimum: 0, default: 0 }
+ *     responses:
+ *       200:
+ *         description: Backfill result with processed/skipped/failed counts
+ *       401:
+ *         description: Authentication required
+ *       403:
+ *         description: Super admin role required
+ */
+router.post('/knowledge/backfill', requireRole(SYSTEM_ADMIN_ROLES), parseBody(parseBackfillRequest), (req, res, next) => {
+	req.body = { ...(req.body || {}), ...(req.aiParsed || {}) };
+	next();
+}, controller.backfillLearningMaterials);
+
+/**
+ * @openapi
+ * /api/v1/ai/knowledge/exam-index/rebuild:
+ *   post:
+ *     summary: Rebuild exam question recognition index
+ *     description: >-
+ *       Re-embeds all questions from published exam question sets into the
+ *       exam question index used for protected-exam recognition. Super admin
+ *       only.
+ *     tags: [AI Knowledge]
+ *     security:
+ *       - bearerAuth: []
+ *     responses:
+ *       200:
+ *         description: Rebuild result with indexed/skipped/failed counts
+ *       401:
+ *         description: Authentication required
+ *       403:
+ *         description: Super admin role required
+ */
+router.post('/knowledge/exam-index/rebuild', requireRole(SYSTEM_ADMIN_ROLES), controller.rebuildExamQuestionIndex);
 
 /**
  * @openapi

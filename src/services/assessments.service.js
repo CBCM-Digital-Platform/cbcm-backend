@@ -39,11 +39,18 @@ const PRACTICAL_ITEM_RATINGS = {
 };
 const PRACTICAL_ITEM_RATING_OPTIONS = Object.entries(PRACTICAL_ITEM_RATINGS).map(([rating, score]) => ({ rating, score }));
 
-// The configured practical_threshold is a 1-5 score. Percentage results are
-// compared as percentage >= threshold * 20, which is equivalent to comparing
-// the mean item rating against the threshold.
-function practicalThresholdToPercentage(threshold) {
+// The configured practical_threshold is a percentage (0-100), matching the
+// other passing-rule thresholds. Module-scoped practical results are already
+// stored as percentages and compare directly. The legacy assessment-level
+// practical_score is a 1-5 mentor rating, so it is converted to a percentage
+// (score * 20) before comparison.
+function practicalThresholdPercent(threshold) {
 	const value = Number(threshold);
+	return Number.isFinite(value) ? value : null;
+}
+
+function legacyPracticalScorePercent(score) {
+	const value = Number(score);
 	return Number.isFinite(value) ? value * 20 : null;
 }
 
@@ -262,7 +269,7 @@ async function listRequiredPracticalModules(assessment) {
 // Module percentage pools the earned/maximum points of its submitted
 // procedure results; the thematic-area percentage is the equal-weighted
 // mean of completed module percentages and is compared against the
-// configured practical threshold (1-5 scale, i.e. threshold * 20 percent).
+// configured practical threshold (0-100 percentage).
 // Any required module that is not complete keeps the overall result
 // 'pending' — completed modules alone never produce a final PASS/FAIL.
 // Modules without any published checklist stay pending (fail closed).
@@ -304,7 +311,7 @@ async function getPracticalEvaluationSummary(assessment, practicalThreshold = nu
 		row,
 	]));
 
-	const thresholdPct = practicalThresholdToPercentage(practicalThreshold);
+	const thresholdPct = practicalThresholdPercent(practicalThreshold);
 
 	const moduleResults = requiredModules.map((module) => {
 		const procedures = [...requiredByModuleProcedure.entries()]
@@ -746,7 +753,7 @@ async function finalizeAssessment(id, actor) {
 	if (practicalEvaluation.mode === 'modules') {
 		practicalPassed = practicalEvaluation.overall === 'passed' ? true : false;
 	} else if (assessment.practical_score !== null && assessment.practical_score !== undefined) {
-		practicalPassed = assessment.practical_score >= thresholds.practical;
+		practicalPassed = legacyPracticalScorePercent(assessment.practical_score) >= practicalThresholdPercent(thresholds.practical);
 	} else {
 		// Fallback to checklist-based calculation if no practical_score
 		practicalPassed = calculatePracticalPass(checklistItems);
@@ -1118,7 +1125,7 @@ async function setPracticalResult(id, payload, actor) {
 	}
 	const thresholds = passingRulesService.ruleThresholds(passingRule);
 
-	const practical_passed = practical_score >= thresholds.practical;
+	const practical_passed = legacyPracticalScorePercent(practical_score) >= practicalThresholdPercent(thresholds.practical);
 
 	await sequelize.transaction(async (transaction) => {
 		await Assessment.update(
@@ -1260,7 +1267,7 @@ async function getCertificateEligibility(assessmentId, actor) {
 		practicalCompleted = assessment.practical_score !== null && assessment.practical_score !== undefined;
 		practicalStatus = !practicalCompleted
 			? 'pending'
-			: assessment.practical_score >= thresholds.practical ? 'passed' : 'failed';
+			: legacyPracticalScorePercent(assessment.practical_score) >= practicalThresholdPercent(thresholds.practical) ? 'passed' : 'failed';
 	}
 
 	// Prerequisites
@@ -1321,6 +1328,7 @@ async function getCertificateEligibility(assessmentId, actor) {
 	const practicalModules = practicalEvaluation.mode === 'modules' ? practicalEvaluation.required_modules : [];
 	const practicalComponent = {
 		score: assessment.practical_score,
+		score_percentage: legacyPracticalScorePercent(assessment.practical_score),
 		minimum_score: thresholds.practical,
 		status: practicalStatus,
 		required_for_certificate: true,
@@ -1589,7 +1597,7 @@ async function submitPracticalEvaluation(assessmentId, payload, actor) {
 		}
 		practicalUpdate = {
 			practical_score: Number(practical_score),
-			practical_passed: Number(practical_score) >= thresholds.practical,
+			practical_passed: Number(practical_score) * 20 >= practicalThresholdPercent(thresholds.practical),
 			practical_assessed_by: actor.id,
 			practical_assessed_at: new Date(),
 			practical_feedback: practical_feedback || null,
@@ -1610,7 +1618,7 @@ async function submitPracticalEvaluation(assessmentId, payload, actor) {
 	const resultPassed = practical_score !== undefined && practical_score !== null
 		? practicalUpdate.practical_passed ?? null
 		: (checklist.module_id != null && practicalPercentage !== null && thresholds)
-			? practicalPercentage >= practicalThresholdToPercentage(thresholds.practical)
+			? practicalPercentage >= practicalThresholdPercent(thresholds.practical)
 			: itemBasedPassed;
 
 	const resultWhere = {

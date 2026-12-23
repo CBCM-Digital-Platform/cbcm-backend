@@ -79,8 +79,8 @@ function validateThresholds({ pre_test_threshold, post_test_threshold, practical
 	if (post_test_threshold !== undefined && (post_test_threshold < 0 || post_test_threshold > 100)) {
 		throw new AppError('Post-test threshold must be between 0 and 100.', 400, 'INVALID_THRESHOLD');
 	}
-	if (practical_threshold !== undefined && (practical_threshold < 1 || practical_threshold > 5)) {
-		throw new AppError('Practical threshold must be between 1 and 5.', 400, 'INVALID_THRESHOLD');
+	if (practical_threshold !== undefined && (practical_threshold < 0 || practical_threshold > 100)) {
+		throw new AppError('Practical threshold must be between 0 and 100.', 400, 'INVALID_THRESHOLD');
 	}
 }
 
@@ -175,7 +175,7 @@ async function createPassingRule(payload, actor) {
 		thematic_area_id: thematic_area_id || null,
 		pre_test_threshold: pre_test_threshold ?? 70,
 		post_test_threshold: post_test_threshold ?? 80,
-		practical_threshold: practical_threshold ?? 3,
+		practical_threshold: practical_threshold ?? 60,
 		is_active: true,
 		created_by: actor.id,
 		updated_by: actor.id,

@@ -1,5 +1,6 @@
 const AppError = require('../errors/app-error');
 const repository = require('../repositories/exams.repository');
+const examQuestionIndex = require('./exam-question-index.service');
 const { toExamPublicationResponse } = require('../dtos/response/exam-publication.response.dto');
 
 async function updatePublication({ examId, stage, actor, field }) {
@@ -17,6 +18,17 @@ async function updatePublication({ examId, stage, actor, field }) {
 	}
 	const values = { [field]: true, updated_by: actor.id };
 	await repository.updateQuestionSetStatus(questionSet.id, values);
+	// Index question text for exam-question recognition. Question text only —
+	// options and answer keys are never indexed. Fire-and-forget so publication
+	// is never blocked or failed by embedding work.
+	if (field === 'is_published') {
+		setImmediate(() => {
+			examQuestionIndex.indexQuestionSetById(questionSet.id)
+				.catch((error) => {
+					console.error(`Exam question indexing failed for question set ${questionSet.id}:`, error?.message || error);
+				});
+		});
+	}
 	const examValue = exam?.toJSON ? exam.toJSON() : exam;
 	const setValue = questionSet?.toJSON ? questionSet.toJSON() : questionSet;
 	return toExamPublicationResponse({ ...examValue, ...setValue, ...values });

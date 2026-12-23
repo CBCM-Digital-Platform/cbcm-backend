@@ -17,12 +17,12 @@ const listPassingRulesValidation = [
 const thresholdValidators = [
 	body('pre_test_threshold').optional().isFloat({ min: 0, max: 100 }).withMessage('Pre-test threshold must be between 0 and 100.').toFloat(),
 	body('post_test_threshold').optional().isFloat({ min: 0, max: 100 }).withMessage('Post-test threshold must be between 0 and 100.').toFloat(),
-	body('practical_threshold').optional().isInt({ min: 1, max: 5 }).withMessage('Practical threshold must be an integer between 1 and 5.').toInt(),
+	body('practical_threshold').optional().isInt({ min: 0, max: 100 }).withMessage('Practical threshold must be an integer between 0 and 100.').toInt(),
 	body('pre_test_min_score').optional().isFloat({ min: 0, max: 100 }).withMessage('Pre-test minimum score must be between 0 and 100.').toFloat(),
 	body('post_test_min_score').optional().isFloat({ min: 0, max: 100 }).withMessage('Post-test minimum score must be between 0 and 100.').toFloat(),
 	body('criteria_min_score').optional().isFloat({ min: 0, max: 100 }).withMessage('Pre-test threshold (criteria_min_score) must be between 0 and 100.').toFloat(),
 	body('theory_min_score').optional().isFloat({ min: 0, max: 100 }).withMessage('Post-test threshold (theory_min_score) must be between 0 and 100.').toFloat(),
-	body('practical_min_score').optional().isInt({ min: 1, max: 5 }).withMessage('Practical threshold (practical_min_score) must be an integer between 1 and 5.').toInt(),
+	body('practical_min_score').optional().isInt({ min: 0, max: 100 }).withMessage('Practical threshold (practical_min_score) must be an integer between 0 and 100.').toInt(),
 ];
 
 const passingRuleCreateValidation = [

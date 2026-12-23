@@ -3,7 +3,8 @@ const models = require('../models');
 const AppError = require('../errors/app-error');
 
 const DOCUMENT_STATUSES = Object.freeze(['pending', 'approved', 'rejected', 'archived']);
-const PROCESSING_STATUSES = Object.freeze(['pending', 'processing', 'completed', 'failed']);
+const PROCESSING_STATUSES = Object.freeze(['pending', 'processing', 'completed', 'failed', 'skipped']);
+const DOCUMENT_SOURCE_TYPES = Object.freeze(['manual', 'learning_material']);
 
 function buildVectorLiteral(embedding) {
 	if (!Array.isArray(embedding) || embedding.length === 0) {
@@ -26,11 +27,13 @@ async function findDocumentById(id, { transaction } = {}) {
 	});
 }
 
-async function listDocuments({ status, category, language, page = 1, limit = 20 } = {}) {
+async function listDocuments({ status, category, language, source_type, source_kind, page = 1, limit = 20 } = {}) {
 	const where = {};
 	if (status) where.status = status;
 	if (category) where.category = category;
 	if (language) where.language = language;
+	if (source_type) where.source_type = source_type;
+	if (source_kind) where.source_kind = source_kind;
 	const offset = (page - 1) * limit;
 	const { rows, count } = await models.AIDocument.findAndCountAll({
 		where,
@@ -110,6 +113,26 @@ async function createChunksWithEmbeddings(rows, { transaction, sequelizeInstance
 	return created;
 }
 
+async function findDocumentBySource({ sourceType, sourceKind, sourceId }, { transaction } = {}) {
+	return models.AIDocument.findOne({
+		where: {
+			source_type: sourceType,
+			source_kind: sourceKind,
+			source_id: sourceId,
+		},
+		transaction,
+	});
+}
+
+async function summarizeIndexing() {
+	const [rows] = await sequelize.query(
+		`SELECT source_type, status, processing_status, COUNT(*) AS count
+		FROM ai_documents
+		GROUP BY source_type, status, processing_status`
+	);
+	return rows;
+}
+
 async function listChunksForDocument(documentId, { limit = 100, offset = 0 } = {}) {
 	const { rows, count } = await models.AIDocumentChunk.findAndCountAll({
 		where: { document_id: documentId },
@@ -134,6 +157,8 @@ async function searchSimilarChunks({
 	thematicAreaId,
 	accessScope = 'all',
 	documentId,
+	allowedThematicAreaIds,
+	excludeExamContent = false,
 	sequelizeInstance,
 } = {}) {
 	const vectorLiteral = buildVectorLiteral(queryEmbedding);
@@ -156,6 +181,24 @@ async function searchSimilarChunks({
 	if (thematicAreaId) {
 		conditions.push('(d.thematic_area_id IS NULL OR d.thematic_area_id = :thematicAreaId)');
 		replacements.thematicAreaId = thematicAreaId;
+	}
+	// Role/assignment-aware scoping: when the caller supplies the thematic
+	// areas the user is authorized for, any document pinned to a thematic area
+	// outside that set is excluded. Documents without a thematic area remain
+	// global. Passing an empty array therefore only allows global documents.
+	if (Array.isArray(allowedThematicAreaIds)) {
+		const ids = allowedThematicAreaIds.map(Number).filter(Number.isFinite);
+		if (ids.length) {
+			conditions.push('(d.thematic_area_id IS NULL OR d.thematic_area_id IN (:allowedThematicAreaIds))');
+			replacements.allowedThematicAreaIds = ids;
+		} else {
+			// No authorized thematic areas: only global (area-less) documents.
+			conditions.push('d.thematic_area_id IS NULL');
+		}
+	}
+	// Examination content is never returned through ordinary retrieval.
+	if (excludeExamContent) {
+		conditions.push('d.is_exam_content = false');
 	}
 	if (documentId) {
 		conditions.push('d.id = :documentId');
@@ -183,9 +226,18 @@ async function searchSimilarChunks({
 			d.source_organization,
 			d.language,
 			d.access_scope,
+			d.source_type,
+			d.source_kind,
+			d.source_id,
+			d.thematic_area_id,
+			ta.name AS thematic_area_name,
+			d.module_id,
+			lm.title AS module_title,
 			(c.embedding OPERATOR(extensions.<=>) CAST(:vector AS extensions.vector)) AS distance
 		FROM ai_document_chunks c
 		JOIN ai_documents d ON d.id = c.document_id
+		LEFT JOIN thematic_areas ta ON ta.id = d.thematic_area_id
+		LEFT JOIN learning_modules lm ON lm.id = d.module_id
 		WHERE ${conditions.join(' AND ')}
 		ORDER BY c.embedding OPERATOR(extensions.<=>) CAST(:vector AS extensions.vector)
 		LIMIT :limit`,
@@ -213,5 +265,8 @@ module.exports = {
 	createChunksWithEmbeddings,
 	listChunksForDocument,
 	countChunksForDocument,
+	findDocumentBySource,
+	summarizeIndexing,
 	searchSimilarChunks,
+	DOCUMENT_SOURCE_TYPES,
 };

@@ -257,7 +257,7 @@ components:
         thematic_area_id:
           type: integer
           nullable: true
-          description: Mentor's assigned thematic area ID (mentors only)
+          description: Assigned thematic area ID (mentors and mentees only)
           example: 3
         thematic_area:
           type: object
@@ -322,6 +322,7 @@ components:
     UpdateProfileRequest:
       type: object
       minProperties: 1
+      description: Users may only update their own full name and phone number. All other profile fields (email, avatar, qualifications, thematic area, facility, role) are managed by administrators via PATCH /api/v1/users/{id}.
       properties:
         full_name:
           type: string
@@ -331,22 +332,6 @@ components:
           type: string
           minLength: 7
           example: '+251911234567'
-        highest_qualification:
-          type: string
-          example: BSc Midwifery
-        training_status:
-          type: string
-          example: in_training
-        avatar_url:
-          type: string
-          format: uri
-          example: https://example.com/avatar.jpg
-        thematic_area_id:
-          type: integer
-          minimum: 1
-          nullable: true
-          description: Mentor only. Set or clear (null) the mentor's thematic area. Omitting the field leaves the existing value unchanged.
-          example: 3
       additionalProperties: false
     UserPreferences:
       type: object
@@ -449,7 +434,7 @@ components:
           type: integer
           minimum: 1
           nullable: true
-          description: Mentor only. ID of an existing thematic area.
+          description: Mentors and mentees only. ID of an existing thematic area.
           example: 3
         phone:
           type: string
@@ -460,10 +445,74 @@ components:
         training_status:
           type: string
           example: in_training
+        avatar_url:
+          type: string
+          format: uri
+          nullable: true
+          example: https://example.com/avatar.jpg
         must_change_password:
           type: boolean
           default: true
           example: true
+      additionalProperties: false
+    UpdateUserRequest:
+      type: object
+      description: >-
+        Administrator update for a provisioned user. All fields are optional;
+        only supplied fields are changed. Nullable fields accept null (or an
+        empty string for phone/qualification/status/avatar) to clear the value.
+        thematic_area_id applies to mentors and mentees only. Supplying password resets the
+        user's password, forces must_change_password, and revokes refresh tokens.
+      properties:
+        full_name:
+          type: string
+          minLength: 2
+          example: Jane Doe
+        email:
+          type: string
+          format: email
+          example: jane@example.com
+        password:
+          type: string
+          format: password
+          minLength: 8
+          description: Optional admin password reset.
+          example: TemporaryPass1!
+        role:
+          type: string
+          enum:
+            - admin
+            - facility_admin
+            - mentor
+            - mentee
+          example: mentor
+        facility_id:
+          type: integer
+          minimum: 1
+          nullable: true
+          example: 2
+        thematic_area_id:
+          type: integer
+          minimum: 1
+          nullable: true
+          description: Mentors and mentees only. ID of an existing thematic area; null clears it.
+          example: 3
+        phone:
+          type: string
+          nullable: true
+          example: '+251911234567'
+        highest_qualification:
+          type: string
+          nullable: true
+          example: BSc Midwifery
+        training_status:
+          type: string
+          nullable: true
+          example: in_training
+        avatar_url:
+          type: string
+          format: uri
+          nullable: true
       additionalProperties: false
     UpdateUserStatusRequest:
       type: object
@@ -3061,19 +3110,19 @@ components:
           description: Minimum post-test score required to pass.
         practical_threshold:
           type: integer
-          minimum: 1
-          maximum: 5
-          description: Minimum practical assessment score (1-5 scale) required to pass.
+          minimum: 0
+          maximum: 100
+          description: Minimum practical assessment percentage (0-100) required to pass.
         is_active: { type: boolean }
     AssessmentPassingRuleCreateRequest:
       type: object
-      description: Threshold fields are pre_test_threshold (0-100, informational), post_test_threshold (0-100, mandatory), and practical_threshold (1-5, mandatory).
+      description: Threshold fields are pre_test_threshold (0-100, informational), post_test_threshold (0-100, mandatory), and practical_threshold (0-100 percentage, mandatory).
       properties:
         cycle_id: { type: integer, minimum: 1 }
         thematic_area_id: { type: integer, minimum: 1 }
         pre_test_threshold: { type: number, minimum: 0, maximum: 100 }
         post_test_threshold: { type: number, minimum: 0, maximum: 100 }
-        practical_threshold: { type: integer, minimum: 1, maximum: 5 }
+        practical_threshold: { type: integer, minimum: 0, maximum: 100 }
     AssessmentPassingRuleUpdateRequest:
       type: object
       properties:
@@ -3081,7 +3130,7 @@ components:
         thematic_area_id: { type: integer, minimum: 1 }
         pre_test_threshold: { type: number, minimum: 0, maximum: 100 }
         post_test_threshold: { type: number, minimum: 0, maximum: 100 }
-        practical_threshold: { type: integer, minimum: 1, maximum: 5 }
+        practical_threshold: { type: integer, minimum: 0, maximum: 100 }
         is_active: { type: boolean }
     AssessmentEligibilityResponse:
       type: object
@@ -3129,6 +3178,10 @@ components:
       type: object
       properties:
         score: { type: number, nullable: true }
+        score_percentage:
+          type: number
+          nullable: true
+          description: Practical component only — the legacy 1-5 practical score expressed as a percentage (score * 20).
         minimum_score: { type: number, nullable: true }
         status:
           type: string
@@ -3905,7 +3958,7 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
     patch:
       summary: Update current user's editable profile fields
-      description: Only full_name, phone, highest_qualification, training_status, and avatar_url are editable. Role, status, facility, and credential fields cannot be changed here.
+      description: Only full_name and phone are editable by the user. All other profile fields — including email, avatar, qualifications, training status, thematic area, facility, and role — are managed by administrators via PATCH /api/v1/users/{id}.
       tags:
         - Users
       security:
@@ -4060,7 +4113,7 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
     post:
       summary: Provision a user (administrators only)
-      description: Public self-registration is not supported. System Admins can create any role; Facility Admins can create mentors and mentees within their facility but cannot create Facility Admin or System Admin accounts. Password change is required by default.
+      description: Public self-registration is not supported. System Admins can create any role; Facility Admins can create mentors and mentees within their facility but cannot create Facility Admin or System Admin accounts. Password change is required by default. A facility_admin account requires facility_id and each facility may have at most one active facility administrator (409 FACILITY_ADMIN_EXISTS).
       tags:
         - Users
       security:
@@ -4103,7 +4156,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         '409':
-          description: Email already exists
+          description: Email already exists, or the facility already has an active facility administrator
           content:
             application/json:
               schema:
@@ -4150,6 +4203,74 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         '404':
           description: User not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    patch:
+      summary: Update a user's profile and account details (administrators only)
+      description: >-
+        System Admins can update any user; Facility Admins can only update users
+        within their own facility and can never modify administrator accounts or
+        assign admin-level roles. Editable fields: full_name, email, phone,
+        highest_qualification, training_status, avatar_url, thematic_area_id
+        (mentors and mentees only), facility_id, role, and an optional password reset (sets
+        must_change_password and revokes refresh tokens). A facility may have at
+        most one active facility administrator: assigning the facility_admin role
+        or changing a facility_admin's facility_id fails with 409
+        FACILITY_ADMIN_EXISTS when another active facility administrator already
+        exists, and a facility_admin must always have a facility_id. Account
+        status is managed separately via PATCH /api/v1/users/{id}/status.
+      tags:
+        - Users
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateUserRequest'
+      responses:
+        '200':
+          description: User updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserProfileResponse'
+        '400':
+          description: Invalid user ID, unsupported fields, or validation error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: Missing or invalid access token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Administrator role required, user outside facility scope, or role/facility assignment not permitted
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: User, facility, or thematic area not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: Email already exists, administrator cannot change their own role, or the facility already has an active facility administrator
           content:
             application/json:
               schema:
@@ -6950,7 +7071,7 @@ paths:
                     items: { $ref: '#/components/schemas/AssessmentPassingRule' }
     post:
       summary: Create an assessment passing rule
-      description: Creates a passing rule for a scope (system-wide when cycle_id and thematic_area_id are null). Only one active rule may exist per scope. Thresholds are pre_test_threshold (0-100), post_test_threshold (0-100), and practical_threshold (1-5). System Admin only.
+      description: Creates a passing rule for a scope (system-wide when cycle_id and thematic_area_id are null). Only one active rule may exist per scope. Thresholds are pre_test_threshold (0-100), post_test_threshold (0-100), and practical_threshold (0-100 percentage). System Admin only.
       tags: [Assessment Passing Rules]
       security:
         - bearerAuth: []

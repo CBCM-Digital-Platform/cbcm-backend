@@ -16,7 +16,7 @@ test('practical score 3 passes when threshold is 3', async () => {
 	};
 	repository.findById = async () => ({ id: 1, mentor_id: 10, status: 'draft', facility_id: 1, cycle_id: 1, thematic_area_id: 1 });
 	repository.findWithIncludes = async () => ({ id: 1, practical_score: 3, practical_passed: true });
-	passingRulesService.getActivePassingRule = async () => ({ practical_min_score: 3 });
+	passingRulesService.getActivePassingRule = async () => ({ practical_min_score: 60 });
 	repository.update = async (id, data) => ({ id, ...data });
 	try {
 		const result = await service.setPracticalResult(1, { practical_score: 3 }, { id: 10, role: 'mentor' });
@@ -37,7 +37,7 @@ test('practical score 2 fails when threshold is 3', async () => {
 	};
 	repository.findById = async () => ({ id: 1, mentor_id: 10, status: 'draft', facility_id: 1, cycle_id: 1, thematic_area_id: 1 });
 	repository.findWithIncludes = async () => ({ id: 1, practical_score: 2, practical_passed: false });
-	passingRulesService.getActivePassingRule = async () => ({ practical_min_score: 3 });
+	passingRulesService.getActivePassingRule = async () => ({ practical_min_score: 60 });
 	repository.update = async (id, data) => ({ id, ...data });
 	try {
 		const result = await service.setPracticalResult(1, { practical_score: 2 }, { id: 10, role: 'mentor' });

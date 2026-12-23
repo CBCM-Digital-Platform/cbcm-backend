@@ -230,7 +230,7 @@ test('submitted practical evaluation moves a draft assessment to in_review', asy
 	const restore = [
 		...stubPracticalEvaluation({ checklist, assessmentUpdates }),
 		stub(passingRulesService, {
-			getActivePassingRule: async () => ({ pre_test_threshold: 50, post_test_threshold: 70, practical_threshold: 3 }),
+			getActivePassingRule: async () => ({ pre_test_threshold: 50, post_test_threshold: 70, practical_threshold: 60 }),
 		}),
 	];
 	try {
@@ -412,7 +412,7 @@ test('evaluations for different modules create independent practical results', a
 		}),
 		stub(passingRulesService, {
 			getActivePassingRule: async () => ({
-				pre_test_threshold: 50, post_test_threshold: 70, practical_threshold: 3,
+				pre_test_threshold: 50, post_test_threshold: 70, practical_threshold: 60,
 			}),
 		}),
 		stub(models.sequelize, { transaction: async (callback) => callback({}) }),
@@ -439,7 +439,7 @@ test('evaluations for different modules create independent practical results', a
 	}
 });
 
-function stubEligibility({ progressModules = [], modules = [], checklists = [], resultRows = [], assessmentOverrides = {}, practicalThreshold = 3 }) {
+function stubEligibility({ progressModules = [], modules = [], checklists = [], resultRows = [], assessmentOverrides = {}, practicalThreshold = 60 }) {
 	const assessment = {
 		id: 1, mentee_id: 20, mentor_id: 10, status: 'finalized', facility_id: 1,
 		cycle_id: 1, thematic_area_id: 1, prerequisites_met: true,
@@ -623,7 +623,7 @@ test('re-evaluating the same module updates the existing result', async () => {
 		}),
 		stub(passingRulesService, {
 			getActivePassingRule: async () => ({
-				pre_test_threshold: 50, post_test_threshold: 70, practical_threshold: 3,
+				pre_test_threshold: 50, post_test_threshold: 70, practical_threshold: 60,
 			}),
 		}),
 		stub(models.sequelize, { transaction: async (callback) => callback({}) }),
@@ -682,7 +682,7 @@ test('concurrent evaluation resolves to the existing result row', async () => {
 		}),
 		stub(passingRulesService, {
 			getActivePassingRule: async () => ({
-				pre_test_threshold: 50, post_test_threshold: 70, practical_threshold: 3,
+				pre_test_threshold: 50, post_test_threshold: 70, practical_threshold: 60,
 			}),
 		}),
 		stub(models.sequelize, { transaction: async (callback) => callback({}) }),
