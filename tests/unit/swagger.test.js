@@ -20,6 +20,22 @@ describe('Swagger / OpenAPI Configuration Validation', () => {
 		assert.ok(doc.components.schemas, 'Specification should define component schemas');
 	});
 
+	it('documents URL-backed VIDEO resources and cycle-scoped completion', () => {
+		const doc = yaml.load(fs.readFileSync(specPath, 'utf8'));
+		const resourceSchema = doc.components.schemas.Resource;
+		const createSchema = doc.components.schemas.CreateResourceRequest;
+		const completion = doc.paths['/api/v1/learning/my/resources/{resourceId}/complete'].post;
+		const cycleId = completion.parameters.find((parameter) => parameter.name === 'cycle_id');
+
+		assert.equal(resourceSchema.properties.url.type, 'string');
+		assert.equal(resourceSchema.properties.url.format, 'uri');
+		assert.ok(createSchema.allOf.some((constraint) => constraint.anyOf));
+		assert.equal(createSchema.required.includes('file_id'), false);
+		assert.match(createSchema.properties.file_id.description, /optional for a VIDEO resource/);
+		assert.equal(cycleId.required, true);
+		assert.equal(cycleId.in, 'query');
+	});
+
 	it('documents Range responses and headers on both resource content endpoints', () => {
 		const doc = yaml.load(fs.readFileSync(specPath, 'utf8'));
 		const endpoints = [
