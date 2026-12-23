@@ -40,6 +40,18 @@ async function sendBatch(notification, userId, devices) {
 					...(notification.reference_id !== null && notification.reference_id !== undefined
 						? { referenceId: String(notification.reference_id) }
 						: {}),
+					...(notification.mentee_id !== null && notification.mentee_id !== undefined
+						? { menteeId: String(notification.mentee_id) }
+						: {}),
+					...(notification.assignment_id !== null && notification.assignment_id !== undefined
+						? { assignmentId: String(notification.assignment_id) }
+						: {}),
+					...(notification.thematic_area_id !== null && notification.thematic_area_id !== undefined
+						? { thematicAreaId: String(notification.thematic_area_id) }
+						: {}),
+					...(notification.cycle_id !== null && notification.cycle_id !== undefined
+						? { cycleId: String(notification.cycle_id) }
+						: {}),
 				},
 			});
 		} catch (error) {

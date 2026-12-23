@@ -8,6 +8,10 @@ const toNotification = (notification) => {
 		isRead: value.is_read,
 		referenceType: value.reference_type,
 		referenceId: value.reference_id,
+		menteeId: value.mentee_id ?? null,
+		assignmentId: value.assignment_id ?? null,
+		thematicAreaId: value.thematic_area_id ?? null,
+		cycleId: value.cycle_id ?? null,
 		createdAt: value.created_at,
 	};
 };

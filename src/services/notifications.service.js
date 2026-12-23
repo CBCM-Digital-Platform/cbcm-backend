@@ -56,7 +56,7 @@ async function resolveEventRecipients({ roles = [], facilityIds = [], userIds = 
 	return uniqueIds(ids);
 }
 
-async function resolveAssignedMentorIds({ menteeId, facilityId, cycleId, thematicAreaId }) {
+async function resolveActiveAssignments({ menteeId, facilityId, cycleId, thematicAreaId }) {
 	const normalizedMenteeId = Number(menteeId);
 	let normalizedFacilityId = Number(facilityId);
 	if (!Number.isInteger(normalizedFacilityId) || normalizedFacilityId <= 0) {
@@ -69,8 +69,8 @@ async function resolveAssignedMentorIds({ menteeId, facilityId, cycleId, themati
 	if (![normalizedMenteeId, normalizedFacilityId, normalizedCycleId, normalizedThematicAreaId]
 		.every((id) => Number.isSafeInteger(id) && id > 0)) return [];
 
-	const assignments = await Assignment.findAll({
-		attributes: ['mentor_id'],
+	return Assignment.findAll({
+		attributes: ['id', 'mentor_id', 'mentee_id', 'cycle_id', 'thematic_area_id'],
 		where: {
 			mentee_id: normalizedMenteeId,
 			facility_id: normalizedFacilityId,
@@ -80,6 +80,10 @@ async function resolveAssignedMentorIds({ menteeId, facilityId, cycleId, themati
 			unassigned_at: null,
 		},
 	});
+}
+
+async function resolveAssignedMentorIds(input) {
+	const assignments = await resolveActiveAssignments(input);
 	return uniqueIds(assignments.map((assignment) => assignment.mentor_id));
 }
 
@@ -90,9 +94,9 @@ async function publishEventForActiveAssignment({
 	thematicAreaId,
 	...event
 }) {
-	let mentorIds = [];
+	let assignments = [];
 	try {
-		mentorIds = await resolveAssignedMentorIds({
+		assignments = await resolveActiveAssignments({
 			menteeId,
 			facilityId,
 			cycleId,
@@ -103,7 +107,8 @@ async function publishEventForActiveAssignment({
 	}
 	return publishEventSafely({
 		...event,
-		userIds: [menteeId, ...mentorIds],
+		assignmentId: assignments.length === 1 ? assignments[0].id : event.assignmentId,
+		userIds: [menteeId, ...assignments.map((assignment) => assignment.mentor_id)],
 		roles: [],
 	});
 }
@@ -113,6 +118,10 @@ async function publishEvent({
 	eventKey,
 	referenceType = null,
 	referenceId = null,
+	menteeId = null,
+	assignmentId = null,
+	thematicAreaId = null,
+	cycleId = null,
 	userIds = [],
 	facilityIds = [],
 	roles,
@@ -136,6 +145,10 @@ async function publishEvent({
 		body: bodyOverride === undefined ? defaultBody : bodyOverride,
 		referenceType,
 		referenceId,
+		menteeId,
+		assignmentId,
+		thematicAreaId,
+		cycleId,
 		eventKey,
 		transaction,
 	});
@@ -158,6 +171,10 @@ const createNotifications = async ({
 	body = null,
 	referenceType = null,
 	referenceId = null,
+	menteeId = null,
+	assignmentId = null,
+	thematicAreaId = null,
+	cycleId = null,
 	eventKey = null,
 	transaction = null,
 }) => {
@@ -179,6 +196,24 @@ const createNotifications = async ({
 	}
 	if (normalizedUserIds.length === 0) return [];
 
+	const context = {};
+	for (const [field, value] of Object.entries({
+		mentee_id: menteeId,
+		assignment_id: assignmentId,
+		thematic_area_id: thematicAreaId,
+		cycle_id: cycleId,
+	})) {
+		if (value === null || value === undefined) {
+			context[field] = null;
+			continue;
+		}
+		const id = Number(value);
+		if (!Number.isSafeInteger(id) || id <= 0) {
+			throw new AppError(`Notification ${field} must be a positive integer or null.`, 400, 'VALIDATION_ERROR');
+		}
+		context[field] = id;
+	}
+
 	const createdAt = new Date();
 	const createdNotifications = await repository.createNotifications(normalizedUserIds.map((userId) => ({
 		user_id: userId,
@@ -188,6 +223,7 @@ const createNotifications = async ({
 		is_read: false,
 		reference_type: referenceType,
 		reference_id: referenceId,
+		...context,
 		event_key: eventKey,
 		created_at: createdAt,
 	})), transaction ? { transaction } : {});

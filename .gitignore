@@ -55,3 +55,4 @@ docker-compose.override.yml
 # Internal development documentation
 DEVELOPMENT-TASK-DIVISION.md
 docs/initial-seeders.md
+safe-service-account.json

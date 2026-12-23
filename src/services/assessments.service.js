@@ -787,6 +787,9 @@ async function finalizeAssessment(id, actor) {
 		eventKey: `assessment:${id}:finalized`,
 		referenceType: 'assessment',
 		referenceId: id,
+		menteeId: updated.mentee_id,
+		thematicAreaId: updated.thematic_area_id,
+		cycleId: updated.cycle_id,
 		userIds: [updated.mentee_id, updated.mentor_id],
 		facilityIds: [updated.facility_id],
 	});
@@ -866,6 +869,9 @@ async function reviewAssessment(id, payload, actor) {
 		eventKey: `assessment:${id}:reviewed`,
 		referenceType: 'assessment',
 		referenceId: id,
+		menteeId: updated.mentee_id,
+		thematicAreaId: updated.thematic_area_id,
+		cycleId: updated.cycle_id,
 		userIds: [updated.mentee_id, updated.mentor_id],
 		facilityIds: [updated.facility_id],
 	});

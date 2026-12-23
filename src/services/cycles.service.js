@@ -127,6 +127,7 @@ async function updateCycleStatus(id, nextStatus, actorId) {
 		eventKey: `cycle:${id}:status:${result.status}`,
 		referenceType: 'mentorship_cycle',
 		referenceId: id,
+		cycleId: id,
 		facilityIds: facilities.map((facility) => facility.facility_id),
 	});
 	return result;

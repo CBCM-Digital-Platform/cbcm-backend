@@ -566,6 +566,7 @@ async function createUserByAdmin(payload) {
 		eventKey: `user:${user.id}:account-created`,
 		referenceType: 'user',
 		referenceId: user.id,
+		menteeId: String(user.role).toLowerCase() === 'mentee' ? user.id : null,
 		userIds: [user.id],
 		facilityIds: [user.facility_id],
 	});
@@ -756,6 +757,7 @@ async function updateUserStatus(userId, status, updatedBy) {
 		eventKey: `user:${user.id}:status:${status}`,
 		referenceType: 'user',
 		referenceId: user.id,
+		menteeId: String(user.role).toLowerCase() === 'mentee' ? user.id : null,
 		userIds: [user.id],
 		facilityIds: [user.facility_id],
 	});

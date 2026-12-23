@@ -136,6 +136,11 @@ const hasActiveMentorAssignment = ({ mentorId, menteeId }) => models.Assignment.
 	attributes: ['id'],
 });
 
+const findActiveAssignmentsForPair = ({ mentorId, menteeId }) => models.Assignment.findAll({
+	where: { mentor_id: mentorId, mentee_id: menteeId, unassigned_at: null },
+	attributes: ['id', 'mentee_id', 'cycle_id', 'thematic_area_id'],
+});
+
 const findDirectConversation = async (participantIds, transaction) => {
 	const candidates = await models.Conversation.findAll({
 		where: { type: 'direct' },
@@ -288,6 +293,7 @@ module.exports = {
 	listConversationsForUser,
 	getUsersByIds,
 	hasActiveMentorAssignment,
+	findActiveAssignmentsForPair,
 	createConversation,
 	getUploadedFile,
 	createMessage,

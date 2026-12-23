@@ -36,6 +36,33 @@ describe('Swagger / OpenAPI Configuration Validation', () => {
 		assert.equal(cycleId.in, 'query');
 	});
 
+	it('documents notification context IDs and implemented event references', () => {
+		const doc = yaml.load(fs.readFileSync(specPath, 'utf8'));
+		const notification = doc.components.schemas.Notification;
+		const description = notification.description;
+
+		for (const field of ['menteeId', 'assignmentId', 'thematicAreaId', 'cycleId']) {
+			assert.equal(notification.properties[field].type, 'integer');
+			assert.equal(notification.properties[field].nullable, true);
+		}
+		for (const event of [
+			'message_received | conversation | Conversation.id',
+			'session_scheduled | clinical_session | ClinicalEncounter.id',
+			'session_status_changed | clinical_session | ClinicalEncounter.id',
+			'logbook_submitted | logbook_entry | LogbookEntry.id',
+			'logbook_approved | logbook_entry | LogbookEntry.id',
+			'logbook_revision_requested | logbook_entry | LogbookEntry.id',
+			'certificate_issued | certificate | Certificate.id',
+			'assignment_created | assignment | Assignment.id',
+			'assignment_updated | assignment | Assignment.id',
+			'assignment_status_changed | assignment | Assignment.id',
+		]) {
+			assert.ok(description.includes(event), `Missing notification reference row: ${event}`);
+		}
+		assert.match(description, /Other conversation participants/);
+		assert.match(description, /optional/);
+	});
+
 	it('documents Range responses and headers on both resource content endpoints', () => {
 		const doc = yaml.load(fs.readFileSync(specPath, 'utf8'));
 		const endpoints = [

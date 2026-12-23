@@ -1109,7 +1109,24 @@ components:
     Notification:
       type: object
       description: |
-        Notification contract and mobile destinations:
+        Notification contract and mobile destinations. `type` is the event constant.
+        `referenceType` and `referenceId` preserve the record reference currently written by the backend.
+        The context IDs are optional and are absent from FCM data when their stored value is null.
+
+        | Event | type | referenceType | referenceId identifies | Context IDs | Recipient |
+        | --- | --- | --- | --- | --- | --- |
+        | New message received | message_received | conversation | Conversation.id | menteeId when a direct mentor-mentee pair is known; assignmentId, thematicAreaId, and cycleId only for one matching assignment | Other conversation participants |
+        | Session scheduled | session_scheduled | clinical_session | ClinicalEncounter.id | menteeId, assignmentId, and cycleId; thematicAreaId when present on its assignment | Session participants, system admins, and facility admins in scope |
+        | Session updated | session_status_changed | clinical_session | ClinicalEncounter.id | menteeId, assignmentId, and cycleId; thematicAreaId when present on its assignment | Session participants, system admins, and facility admins in scope |
+        | Logbook submitted | logbook_submitted | logbook_entry | LogbookEntry.id | menteeId; assignmentId and cycleId when its encounter links to a matching assignment; thematicAreaId when available | Assigned mentors, system admins, and facility admins in scope |
+        | Logbook approved | logbook_approved | logbook_entry | LogbookEntry.id | menteeId; assignmentId and cycleId when its encounter links to a matching assignment; thematicAreaId when available | Mentee, system admins, and facility admins in scope |
+        | Logbook revision requested | logbook_revision_requested | logbook_entry | LogbookEntry.id | menteeId; assignmentId and cycleId when its encounter links to a matching assignment; thematicAreaId when available | Mentee, system admins, and facility admins in scope |
+        | Certificate issued | certificate_issued | certificate | Certificate.id | menteeId, cycleId, and thematicAreaId; assignmentId only when exactly one assigned mentorship assignment matches the certificate scope | Mentee, assigned mentors, system admins, and facility admins in scope |
+        | Assignment created | assignment_created | assignment | Assignment.id | menteeId, assignmentId, cycleId, and thematicAreaId when present | Mentor, mentee, system admins, and facility admins in scope |
+        | Assignment updated | assignment_updated | assignment | Assignment.id | menteeId, assignmentId, cycleId, and thematicAreaId when present | Mentor, mentee, system admins, and facility admins in scope |
+        | Assignment status changed | assignment_status_changed | assignment | Assignment.id | menteeId, assignmentId, cycleId, and thematicAreaId when present | Mentor, mentee, system admins, and facility admins in scope |
+
+        Other implemented notification types:
         - resource_completed: referenceType resource_assignment; referenceId is ResourceAssignment.id; mentee and active assigned mentor; completed resource/details.
         - batch_completed: referenceType learning_module; referenceId is LearningModule.id; mentee and active assigned mentor; completed module/batch details.
         - pre_test_completed: referenceType exam_submission_result; referenceId is ExamSubmissionResult.id; mentee and active assigned mentor; PRE_TEST result screen.
@@ -1129,7 +1146,7 @@ components:
           example: 12
         type:
           type: string
-          description: 'Current values include resource_completed, batch_completed, pre_test_completed, post_test_authorized, post_test_completed, resource_assigned, and practical_result_submitted.'
+          description: 'Notification event constant. Values for the documented message, session, logbook, certificate, and assignment events are listed above.'
           example: message_received
         title:
           type: string
@@ -1149,8 +1166,28 @@ components:
         referenceId:
           type: integer
           nullable: true
-          description: ID of the related record, when applicable.
+          description: Primary key of the related record identified by referenceType, when applicable.
           example: 23
+        menteeId:
+          type: integer
+          nullable: true
+          description: Mentee user ID when it can be derived from the referenced record and its relationships.
+          example: 7
+        assignmentId:
+          type: integer
+          nullable: true
+          description: Mentor-mentee Assignment.id when the notification is scoped to one unambiguous assignment.
+          example: 12
+        thematicAreaId:
+          type: integer
+          nullable: true
+          description: ThematicArea.id when the related record or its assignment provides it.
+          example: 4
+        cycleId:
+          type: integer
+          nullable: true
+          description: MentorshipCycle.id when the related record or its assignment provides it.
+          example: 3
         createdAt:
           type: string
           format: date-time
@@ -3750,6 +3787,10 @@ components:
                     isRead: false
                     referenceType: resource_assignment
                     referenceId: 41
+                    menteeId: 7
+                    assignmentId: 12
+                    thematicAreaId: 4
+                    cycleId: 3
                     createdAt: '2026-12-20T00:00:00.000Z'
             batchCompleted:
               summary: Batch/module completed

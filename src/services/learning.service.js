@@ -130,6 +130,7 @@ const updateModule = async (moduleId, payload = {}, actor) => {
 			eventKey: `learning-module:${moduleId}:published`,
 			referenceType: 'learning_module',
 			referenceId: moduleId,
+			thematicAreaId: module.thematic_area_id,
 			facilityIds: [module.facility_id].filter(Boolean),
 		});
 	}

@@ -10,6 +10,7 @@ const repository = require('../../src/repositories/certificates.repository');
 const models = require('../../src/models');
 const storage = require('../../src/providers/storage.provider');
 const assessmentsService = require('../../src/services/assessments.service');
+const notificationService = require('../../src/services/notifications.service');
 
 assessmentsService.getCertificateEligibility = async () => {
 	const assessment = await repository.findEligibleAssessment();
@@ -268,14 +269,24 @@ test('certificate issuance enforces facility scope for facility admins', async (
 test('certificate issuance sets audit fields correctly', async () => {
 	const originals = {
 		User: { ...models.User },
+		Assignment: { ...models.Assignment },
 		findEligibleAssessment: repository.findEligibleAssessment,
 		findActiveCertificate: repository.findActiveCertificate,
 		create: repository.create,
 		update: repository.update,
+		findById: repository.findById,
+		publishEventSafely: notificationService.publishEventSafely,
 	};
 
 	let createPayload;
+	let notification;
 	models.User.findByPk = async (id) => ({ id, role: 'mentee', facility_id: 1, full_name: 'Test Mentee' });
+	models.Assignment.findAll = async () => [{
+		id: 15,
+		mentor_id: 3,
+		facility_id: 1,
+		thematic_area_id: 1,
+	}];
 	repository.findEligibleAssessment = async () => ({
 		theory_passed: true,
 		practical_passed: true,
@@ -286,6 +297,11 @@ test('certificate issuance sets audit fields correctly', async () => {
 		return { id: 1, ...data };
 	};
 	repository.update = async () => true;
+	repository.findById = async () => ({ id: 1 });
+	notificationService.publishEventSafely = async (event) => {
+		notification = event;
+		return [];
+	};
 
 	try {
 		await service.issueCertificate(
@@ -296,12 +312,23 @@ test('certificate issuance sets audit fields correctly', async () => {
 		assert.strictEqual(createPayload.issued_at !== undefined, true);
 		assert.strictEqual(createPayload.mentee_name_snapshot, 'Test Mentee');
 		assert.strictEqual(createPayload.version, 1);
+		assert.equal(notification.eventType, 'certificate.issued');
+		assert.equal(notification.referenceType, 'certificate');
+		assert.equal(notification.referenceId, 1);
+		assert.deepEqual(
+			[notification.menteeId, notification.assignmentId, notification.thematicAreaId, notification.cycleId],
+			[1, 15, 1, 1],
+		);
+		assert.deepEqual(notification.userIds, [1, 3]);
 	} finally {
 		Object.assign(models.User, originals.User);
+		Object.assign(models.Assignment, originals.Assignment);
 		repository.findEligibleAssessment = originals.findEligibleAssessment;
 		repository.findActiveCertificate = originals.findActiveCertificate;
 		repository.create = originals.create;
 		repository.update = originals.update;
+		repository.findById = originals.findById;
+		notificationService.publishEventSafely = originals.publishEventSafely;
 	}
 });
 
