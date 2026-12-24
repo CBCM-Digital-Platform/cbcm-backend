@@ -85,6 +85,10 @@ router.patch(
  *       - in: query
  *         name: status
  *         schema: { type: string, enum: [active, inactive, suspended] }
+ *       - in: query
+ *         name: thematic_area_id
+ *         schema: { type: integer, minimum: 1 }
+ *         description: Filter users by assigned thematic area
  *     responses:
  *       200:
  *         description: Paginated safe user list

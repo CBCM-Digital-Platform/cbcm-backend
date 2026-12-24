@@ -434,6 +434,23 @@ test('reactivating a facility_admin succeeds when the facility has no active adm
 	assert.equal(result.status, 'active');
 });
 
+test('admin user list filters by thematic_area_id', async (t) => {
+	t.after(restore);
+	const originalFindAndCountAll = models.User.findAndCountAll;
+	let capturedWhere;
+	models.User.findAndCountAll = async (options) => {
+		capturedWhere = options.where;
+		return { count: 0, rows: [] };
+	};
+	try {
+		await authService.listUsers({ role: 'mentee', thematicAreaId: 5 }, { id: 1, role: 'admin', facility_id: null });
+		assert.equal(capturedWhere.role, 'mentee');
+		assert.equal(capturedWhere.thematic_area_id, 5);
+	} finally {
+		models.User.findAndCountAll = originalFindAndCountAll;
+	}
+});
+
 test('admin update rejects clearing facility_id on a facility_admin', async (t) => {
 	t.after(restore);
 	const adminUser = fakeUser({ id: 3, role: 'facility_admin', facility_id: 2 });

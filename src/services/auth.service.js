@@ -429,10 +429,11 @@ async function getUserPreferences(userId) {
   return preferences ? preferences.toJSON() : null;
 }
 
-async function listUsers({ page = 1, limit = 20, role, status, facilityId }, actor) {
+async function listUsers({ page = 1, limit = 20, role, status, facilityId, thematicAreaId }, actor) {
   const filter = {};
   if (role) filter.role = role;
   if (status) filter.status = status;
+  if (thematicAreaId) filter.thematic_area_id = thematicAreaId;
 
   // Enforce facility scope for Facility Admin
   if (actor && actor.role === 'facility_admin') {

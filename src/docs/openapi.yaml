@@ -4475,6 +4475,12 @@ paths:
               - active
               - inactive
               - suspended
+        - in: query
+          name: thematic_area_id
+          schema:
+            type: integer
+            minimum: 1
+          description: Filter users by assigned thematic area (used to populate assignment mentor/mentee pickers)
       responses:
         '200':
           description: Paginated safe user list
@@ -7100,7 +7106,7 @@ paths:
   /api/v1/assignments/matching:
     post:
       summary: Find mentor matches
-      description: Suggests available mentors for a mentee based on facility, cycle, and optional thematic area. System Admin can match across the organization; Facility Admin can only match within their facility.
+      description: Suggests available mentors for a mentee based on facility, cycle, and optional thematic area. When thematic_area_id is provided, only mentors assigned to that thematic area are returned. System Admin can match across the organization; Facility Admin can only match within their facility.
       tags:
         - Assignments
       security:

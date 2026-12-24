@@ -154,6 +154,16 @@ async function createAssignment(payload, actor) {
 		const cycleThematicArea = await CycleThematicArea.findOne({ where: { cycle_id: cycle_id, thematic_area_id } });
 		console.log('Cycle thematic area found:', cycleThematicArea ? cycleThematicArea.id : null);
 		if (!cycleThematicArea) throw new AppError('Thematic area is not assigned to this cycle.', 400, 'THEMATIC_AREA_NOT_IN_CYCLE');
+
+		// The selected mentor and mentee must belong to the chosen thematic
+		// area. Users without a thematic area assigned are still allowed.
+		const areaId = Number(thematic_area_id);
+		if (mentor.thematic_area_id != null && Number(mentor.thematic_area_id) !== areaId) {
+			throw new AppError('Mentor is not assigned to the selected thematic area.', 400, 'MENTOR_THEMATIC_AREA_MISMATCH');
+		}
+		if (mentee.thematic_area_id != null && Number(mentee.thematic_area_id) !== areaId) {
+			throw new AppError('Mentee is not assigned to the selected thematic area.', 400, 'MENTEE_THEMATIC_AREA_MISMATCH');
+		}
 	}
 
 	// Enforce RBAC scope
@@ -221,6 +231,18 @@ async function updateAssignment(id, payload, actor) {
 		
 		const cycleThematicArea = await CycleThematicArea.findOne({ where: { cycle_id: assignment.cycle_id, thematic_area_id: values.thematic_area_id } });
 		if (!cycleThematicArea) throw new AppError('Thematic area is not assigned to this cycle.', 400, 'THEMATIC_AREA_NOT_IN_CYCLE');
+
+		const areaId = Number(values.thematic_area_id);
+		const [assignedMentor, assignedMentee] = await Promise.all([
+			User.findByPk(assignment.mentor_id, { attributes: ['id', 'thematic_area_id'] }),
+			User.findByPk(assignment.mentee_id, { attributes: ['id', 'thematic_area_id'] }),
+		]);
+		if (assignedMentor?.thematic_area_id != null && Number(assignedMentor.thematic_area_id) !== areaId) {
+			throw new AppError('Mentor is not assigned to the selected thematic area.', 400, 'MENTOR_THEMATIC_AREA_MISMATCH');
+		}
+		if (assignedMentee?.thematic_area_id != null && Number(assignedMentee.thematic_area_id) !== areaId) {
+			throw new AppError('Mentee is not assigned to the selected thematic area.', 400, 'MENTEE_THEMATIC_AREA_MISMATCH');
+		}
 	}
 
 	const updated = await sequelize.transaction((transaction) => repository.update(id, values, { transaction }));

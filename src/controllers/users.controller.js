@@ -50,6 +50,7 @@ async function listUsers(req, res) {
       role: payload.role,
       status: payload.status,
       facilityId: payload.facilityId,
+      thematicAreaId: payload.thematic_area_id,
     }, req.user);
     return successResponse(res, 200, data.items, { page: data.page, limit: data.limit, total: data.total, totalPages: data.totalPages });
   } catch (error) {

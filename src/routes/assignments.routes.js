@@ -255,7 +255,7 @@ router.get('/mentors/:mentorId/assignments', mentorIdValidation, validateRequest
  * /api/v1/assignments/matching:
  *   post:
  *     summary: Find mentor matches
- *     description: Suggests available mentors for a mentee based on facility, cycle, and optional thematic area. System Admin can match across the organization; Facility Admin can only match within their facility.
+ *     description: Suggests available mentors for a mentee based on facility, cycle, and optional thematic area. When thematic_area_id is provided, only mentors assigned to that thematic area are returned. System Admin can match across the organization; Facility Admin can only match within their facility.
  *     tags: [Assignments]
  *     security:
  *       - bearerAuth: []

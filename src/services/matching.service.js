@@ -16,14 +16,20 @@ async function findMentorMatches(criteria, actor) {
 		}
 	}
 
-	// Get available mentors at the facility
+	// Get available mentors at the facility, scoped to the selected thematic
+	// area when one is provided so suggestions only include mentors assigned
+	// to that area.
+	const mentorWhere = {
+		role: 'mentor',
+		status: 'active',
+		facility_id: facility_id,
+	};
+	if (thematic_area_id) {
+		mentorWhere.thematic_area_id = thematic_area_id;
+	}
 	const mentors = await User.findAll({
-		where: {
-			role: 'mentor',
-			status: 'active',
-			facility_id: facility_id,
-		},
-		attributes: ['id', 'full_name', 'email', 'facility_id'],
+		where: mentorWhere,
+		attributes: ['id', 'full_name', 'email', 'facility_id', 'thematic_area_id'],
 	});
 
 	// If a specific mentee is provided, get their latest knowledge scores

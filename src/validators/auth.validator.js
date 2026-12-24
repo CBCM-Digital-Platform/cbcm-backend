@@ -90,6 +90,7 @@ const listUsersValidation = [
   query('limit').optional().isInt({ min: 1, max: 100 }).withMessage('Limit must be between 1 and 100.'),
   query('role').optional().isIn(USER_ROLES).withMessage('Unsupported role filter.'),
   query('status').optional().isIn(allowedStatuses).withMessage('Unsupported status filter.'),
+  query('thematic_area_id').optional().isInt({ min: 1 }).withMessage('Thematic area id must be a positive integer.'),
 ];
 
 const userIdValidation = [

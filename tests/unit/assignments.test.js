@@ -91,3 +91,66 @@ it('assignment updates notify the same participants with the assignment context'
 		notificationService.publishEventSafely = originals.publishEventSafely;
 	}
 });
+
+function stubAssignmentReferences({ mentorThematicAreaId, menteeThematicAreaId }) {
+	const originals = {
+		userFindByPk: models.User.findByPk,
+		facilityFindByPk: models.Facility.findByPk,
+		cycleFindByPk: models.MentorshipCycle.findByPk,
+		cycleFacilityFindOne: models.CycleFacility.findOne,
+		thematicFindByPk: models.ThematicArea.findByPk,
+		cycleThematicFindOne: models.CycleThematicArea.findOne,
+	};
+	models.User.findByPk = async (id) => ({
+		id,
+		role: id === 3 ? 'mentor' : 'mentee',
+		status: 'active',
+		facility_id: 4,
+		thematic_area_id: id === 3 ? mentorThematicAreaId : menteeThematicAreaId,
+	});
+	models.Facility.findByPk = async () => ({ id: 4 });
+	models.MentorshipCycle.findByPk = async () => ({ id: 5 });
+	models.CycleFacility.findOne = async () => ({ id: 1 });
+	models.ThematicArea.findByPk = async () => ({ id: 6 });
+	models.CycleThematicArea.findOne = async () => ({ id: 1 });
+	return () => {
+		models.User.findByPk = originals.userFindByPk;
+		models.Facility.findByPk = originals.facilityFindByPk;
+		models.MentorshipCycle.findByPk = originals.cycleFindByPk;
+		models.CycleFacility.findOne = originals.cycleFacilityFindOne;
+		models.ThematicArea.findByPk = originals.thematicFindByPk;
+		models.CycleThematicArea.findOne = originals.cycleThematicFindOne;
+	};
+}
+
+const assignmentPayload = {
+	mentor_id: 3,
+	mentee_id: 7,
+	facility_id: 4,
+	cycle_id: 5,
+	thematic_area_id: 6,
+};
+
+it('rejects an assignment when the mentor belongs to a different thematic area', async () => {
+	const restore = stubAssignmentReferences({ mentorThematicAreaId: 9, menteeThematicAreaId: 6 });
+	try {
+		await assert.rejects(
+			service.createAssignment(assignmentPayload, { id: 1, role: 'admin' }),
+			(error) => error.statusCode === 400 && error.code === 'MENTOR_THEMATIC_AREA_MISMATCH'
+		);
+	} finally {
+		restore();
+	}
+});
+
+it('rejects an assignment when the mentee belongs to a different thematic area', async () => {
+	const restore = stubAssignmentReferences({ mentorThematicAreaId: 6, menteeThematicAreaId: 9 });
+	try {
+		await assert.rejects(
+			service.createAssignment(assignmentPayload, { id: 1, role: 'admin' }),
+			(error) => error.statusCode === 400 && error.code === 'MENTEE_THEMATIC_AREA_MISMATCH'
+		);
+	} finally {
+		restore();
+	}
+});
