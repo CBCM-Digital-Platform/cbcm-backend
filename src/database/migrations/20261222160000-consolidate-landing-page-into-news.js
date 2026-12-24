@@ -62,32 +62,60 @@ module.exports = {
 					.slice(0, Math.max(0, 50 - existingItems.length)),
 			],
 		};
-		await queryInterface.addColumn('news', 'record_type', {
-			type: Sequelize.STRING(20),
-			allowNull: false,
-			defaultValue: 'article',
-		});
-		await queryInterface.addColumn('news', 'landing_page_content', {
-			type: Sequelize.JSON,
-			allowNull: true,
-		});
-		await queryInterface.changeColumn('news', 'author_id', {
-			type: Sequelize.INTEGER,
-			allowNull: true,
-			references: { model: 'users', key: 'id' },
-			onUpdate: 'CASCADE',
-			onDelete: 'RESTRICT',
-		});
-		await queryInterface.bulkInsert('news', [{
-			title: 'Landing page configuration',
-			slug: LANDING_PAGE_SLUG,
-			status: 'archived',
-			author_id: null,
-			record_type: 'landing_page',
-			landing_page_content: JSON.stringify(content),
-			created_at: new Date(),
-			updated_at: new Date(),
-		}]);
+		// The migration may be re-run against a database where a previous
+		// attempt partially applied it (e.g. the record_type column exists but
+		// the migration was never recorded). Each step is therefore conditional
+		// on the current schema/data state so `up` converges instead of failing.
+		const newsColumns = await queryInterface.describeTable('news');
+		if (!newsColumns.record_type) {
+			await queryInterface.addColumn('news', 'record_type', {
+				type: Sequelize.STRING(20),
+				allowNull: false,
+				defaultValue: 'article',
+			});
+		}
+		if (!newsColumns.landing_page_content) {
+			await queryInterface.addColumn('news', 'landing_page_content', {
+				type: Sequelize.JSON,
+				allowNull: true,
+			});
+		}
+		// author_id must allow NULL for the landing-page record. changeColumn is
+		// avoided here because repeated runs keep appending duplicate foreign
+		// keys; explicit SQL is idempotent.
+		await queryInterface.sequelize.query('ALTER TABLE "news" ALTER COLUMN "author_id" DROP NOT NULL');
+		await queryInterface.sequelize.query(`
+			DO $$
+			BEGIN
+				IF NOT EXISTS (
+					SELECT 1 FROM pg_constraint
+					WHERE conrelid = 'news'::regclass
+					  AND contype = 'f'
+					  AND pg_get_constraintdef(oid) ILIKE '%author_id%users%'
+				) THEN
+					ALTER TABLE "news"
+						ADD CONSTRAINT "news_author_id_fkey"
+						FOREIGN KEY ("author_id") REFERENCES "users" ("id")
+						ON UPDATE CASCADE ON DELETE RESTRICT;
+				END IF;
+			END $$;
+		`);
+		const [existingLandingRows] = await queryInterface.sequelize.query(
+			'SELECT id FROM news WHERE slug = :slug AND record_type = :recordType',
+			{ replacements: { slug: LANDING_PAGE_SLUG, recordType: 'landing_page' } }
+		);
+		if (!existingLandingRows.length) {
+			await queryInterface.bulkInsert('news', [{
+				title: 'Landing page configuration',
+				slug: LANDING_PAGE_SLUG,
+				status: 'archived',
+				author_id: null,
+				record_type: 'landing_page',
+				landing_page_content: JSON.stringify(content),
+				created_at: new Date(),
+				updated_at: new Date(),
+			}]);
+		}
 
 		const tables = await queryInterface.showAllTables();
 		if (tables.some((table) => tableName(table).toLowerCase() === 'landing_page_contents')) {
