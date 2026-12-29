@@ -4022,6 +4022,144 @@ components:
       schema:
         type: integer
         minimum: 1
+    # --- Report filters (shared by /reports endpoints) ---
+    ReportDateFrom:
+      name: date_from
+      in: query
+      required: false
+      description: Inclusive start of the reporting window (ISO 8601 date).
+      schema: { type: string, format: date }
+    ReportDateTo:
+      name: date_to
+      in: query
+      required: false
+      description: Inclusive end of the reporting window (ISO 8601 date).
+      schema: { type: string, format: date }
+    ReportCycleId:
+      name: cycle_id
+      in: query
+      required: false
+      schema: { type: integer, minimum: 1 }
+    ReportRegion:
+      name: region
+      in: query
+      required: false
+      schema: { type: string, maxLength: 120 }
+    ReportZoneOrSubcity:
+      name: zone_or_subcity
+      in: query
+      required: false
+      description: Matched against the facility zone field.
+      schema: { type: string, maxLength: 120 }
+    ReportWoreda:
+      name: woreda
+      in: query
+      required: false
+      schema: { type: string, maxLength: 120 }
+    ReportFacilityId:
+      name: facility_id
+      in: query
+      required: false
+      description: System admin only; ignored for facility_admin (token facility is always used).
+      schema: { type: integer, minimum: 1 }
+    ReportThematicAreaId:
+      name: thematic_area_id
+      in: query
+      required: false
+      schema: { type: integer, minimum: 1 }
+    ReportCadre:
+      name: cadre
+      in: query
+      required: false
+      description: Accepted for forward compatibility; not applied because it is not stored.
+      schema: { type: string, maxLength: 120 }
+    ReportMentorId:
+      name: mentor_id
+      in: query
+      required: false
+      schema: { type: integer, minimum: 1 }
+    ReportDepartmentUnit:
+      name: department_unit
+      in: query
+      required: false
+      description: Accepted for forward compatibility; not applied because it is not stored.
+      schema: { type: string, maxLength: 120 }
+    ReportSessionFormat:
+      name: session_format
+      in: query
+      required: false
+      schema: { type: string, enum: [in_person, virtual, all], default: all }
+    ReportSearch:
+      name: search
+      in: query
+      required: false
+      description: Case-insensitive match on mentee name or email.
+      schema: { type: string, maxLength: 120 }
+    ReportPage:
+      name: page
+      in: query
+      required: false
+      schema: { type: integer, minimum: 1, default: 1 }
+    ReportLimit:
+      name: limit
+      in: query
+      required: false
+      schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+    ReportSort:
+      name: sort
+      in: query
+      required: false
+      description: Sortable column for the endpoint (see endpoint description).
+      schema: { type: string, maxLength: 60 }
+    ReportOrder:
+      name: order
+      in: query
+      required: false
+      schema: { type: string, enum: [asc, desc], default: asc }
+    ReportGroupByOutcomes:
+      name: group_by
+      in: query
+      required: false
+      schema: { type: string, enum: [thematic_area, region, cycle], default: thematic_area }
+    ReportGroupByLift:
+      name: group_by
+      in: query
+      required: false
+      schema: { type: string, enum: [cycle, thematic_area], default: cycle }
+    ReportGroupByRollup:
+      name: group_by
+      in: query
+      required: false
+      description: department_unit falls back to thematic_area (not stored).
+      schema: { type: string, enum: [thematic_area, department_unit], default: thematic_area }
+    ReportInterval:
+      name: interval
+      in: query
+      required: false
+      schema: { type: string, enum: [month, quarter], default: month }
+    ReportCriticalOnly:
+      name: critical_only
+      in: query
+      required: false
+      schema: { type: string, enum: ['true', 'false'], default: 'true' }
+    ReportExportTypeAdmin:
+      name: type
+      in: query
+      required: false
+      description: Dataset to export as CSV.
+      schema:
+        type: string
+        enum: [learning_outcomes, funnel, assessment_failures, osce_failures, facility_comparison, certification_ledger]
+        default: certification_ledger
+    ReportExportTypeFacility:
+      name: type
+      in: query
+      required: false
+      description: Dataset to export as CSV.
+      schema:
+        type: string
+        enum: [lift_trends, funnel, session_attendance, session_attendance_log, mentor_performance, completion_ledger, department_rollup]
+        default: completion_ledger
   responses:
     BadRequest:
       description: Invalid request data.
@@ -4283,6 +4421,10 @@ tags:
     description: Audit and activity logging
   - name: Analytics
     description: Dashboard metrics and analytics
+  - name: Admin Reports
+    description: Organization-wide outcome, funnel, diagnostics, facility comparison, certification ledger and CSV export reports (System Admin only)
+  - name: Facility Reports
+    description: Facility-scoped outcome, funnel, session attendance, mentor performance, completion ledger and CSV export reports (Facility Admin only)
   - name: Learning Modules
     description: Retrieve learning modules and module availability for authenticated users.
   - name: Learning Content Management
