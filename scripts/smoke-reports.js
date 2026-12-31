@@ -2,7 +2,7 @@ process.env.NODE_ENV = 'test';
 process.env.JWT_ACCESS_SECRET = 'reports-smoke-secret';
 
 const assert = require('node:assert/strict');
-const { sequelize, User, Facility, ThematicArea, MentorshipCycle, Assignment, Assessment, Certificate, ClinicalEncounter } = require('../src/models');
+const { sequelize, User, Facility, ThematicArea, MentorshipCycle, Assignment, Assessment, Certificate, ClinicalEncounter, Exam, ExamQuestionSet, ExamSubmission, ExamSubmissionResult } = require('../src/models');
 const tokenUtil = require('../src/utils/token.util');
 const app = require('../src/app');
 const request = require('supertest');
@@ -21,6 +21,15 @@ async function main() {
 	await Assessment.create({ mentee_id: mentee.id, mentor_id: mentor.id, facility_id: facility.id, cycle_id: cycle.id, thematic_area_id: area.id, status: 'reviewed', theory_score: 80, theory_passed: true, pre_test_score: 50, pre_test_passed: false, pre_test_synced_at: new Date('2026-02-10'), post_test_score: 85, post_test_passed: true, post_test_synced_at: new Date('2026-03-01'), practical_score: 90, practical_passed: true, practical_assessed_at: new Date('2026-03-10'), aggregate_score: 87, finalized_at: new Date('2026-03-15') });
 	await Certificate.create({ mentee_id: mentee.id, cycle_id: cycle.id, thematic_area_id: area.id, mentee_name_snapshot: 'Mentee', status: 'issued', issued_at: new Date('2026-03-20') });
 	await ClinicalEncounter.create({ assignment_id: 1, mentor_id: mentor.id, mentee_id: mentee.id, facility_id: facility.id, mode: 'in_person', status: 'completed', scheduled_at: new Date('2026-02-15') });
+
+	// Exam submission results drive lift / pass-rate / trends metrics.
+	const exam = await Exam.create({ title: 'Smoke Exam', thematic_area_id: area.id, cycle_id: cycle.id });
+	const preSet = await ExamQuestionSet.create({ exam_id: exam.id, stage: 'PRE_TEST', total_questions: 10, total_marks: 100, is_published: true });
+	const postSet = await ExamQuestionSet.create({ exam_id: exam.id, stage: 'POST_TEST', total_questions: 10, total_marks: 100, is_published: true });
+	const preSub = await ExamSubmission.create({ exam_id: exam.id, question_set_id: preSet.id, mentee_id: mentee.id, stage: 'PRE_TEST', submitted_at: new Date('2026-02-10') });
+	const postSub = await ExamSubmission.create({ exam_id: exam.id, question_set_id: postSet.id, mentee_id: mentee.id, stage: 'POST_TEST', submitted_at: new Date('2026-03-01') });
+	await ExamSubmissionResult.create({ submission_id: preSub.id, exam_id: exam.id, question_set_id: preSet.id, mentee_id: mentee.id, stage: 'PRE_TEST', earned_marks: 50, total_marks: 100, percentage: 50, passed: false, evaluated_at: new Date('2026-02-10') });
+	await ExamSubmissionResult.create({ submission_id: postSub.id, exam_id: exam.id, question_set_id: postSet.id, mentee_id: mentee.id, stage: 'POST_TEST', earned_marks: 85, total_marks: 100, percentage: 85, passed: true, evaluated_at: new Date('2026-03-01') });
 
 	const adminToken = tokenUtil.generateAccessToken(admin);
 	const faToken = tokenUtil.generateAccessToken(fa);

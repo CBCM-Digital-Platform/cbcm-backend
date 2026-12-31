@@ -18,6 +18,7 @@ const {
 	ExamQuestion,
 	ExamAnswerKey,
 	AssessmentPracticalItemResult,
+	AssessmentPracticalResult,
 	PracticalChecklistItem,
 	sequelize,
 } = require('../models');
@@ -25,7 +26,9 @@ const {
 const PLAIN = { raw: true };
 
 function inList(field, ids) {
-	return ids && ids.length ? { [field]: { [Op.in]: ids } } : {};
+	if (ids == null) return {};
+	// An explicit empty list must match nothing, not everything.
+	return { [field]: { [Op.in]: ids.length ? ids : [-1] } };
 }
 
 function dateRange(field, dateFrom, dateTo) {
@@ -35,15 +38,29 @@ function dateRange(field, dateFrom, dateTo) {
 	return Object.keys(range).length ? { [field]: range } : {};
 }
 
-// Resolve the facility id set for a report scope. Returns null when the
-// scope is unrestricted (system admin without geo/facility filters).
-async function findScopedFacilities({ region, zone_or_subcity, woreda, facility_id } = {}) {
-	const where = {};
-	if (facility_id) where.id = facility_id;
-	if (region) where.region = region;
-	if (zone_or_subcity) where.zone = zone_or_subcity;
-	if (woreda) where.woreda = woreda;
-	const rows = await Facility.findAll({ where, attributes: ['id', 'name', 'region', 'zone', 'woreda'], ...PLAIN });
+// Resolve the facility id set for a report scope. Geo filters use
+// case-insensitive substring matching because stored values vary
+// (e.g. "Amhara" vs "Amhara Region").
+async function findScopedFacilities({ region, zone_or_subcity, woreda, facility_id, search } = {}) {
+	const conditions = [];
+	if (facility_id) conditions.push({ id: facility_id });
+	const like = (field, value) => sequelize.where(
+		sequelize.fn('lower', sequelize.col(field)),
+		{ [Op.like]: `%${String(value).toLowerCase()}%` },
+	);
+	if (region) conditions.push(like('region', region));
+	if (zone_or_subcity) conditions.push(like('zone', zone_or_subcity));
+	if (woreda) conditions.push(like('woreda', woreda));
+	if (search) {
+		conditions.push({
+			[Op.or]: [like('name', search), like('region', search), like('zone', search), like('woreda', search)],
+		});
+	}
+	const rows = await Facility.findAll({
+		where: conditions.length ? { [Op.and]: conditions } : {},
+		attributes: ['id', 'name', 'region', 'zone', 'woreda'],
+		...PLAIN,
+	});
 	return rows;
 }
 
@@ -113,12 +130,15 @@ async function findAssessments({ facilityIds, cycleId, thematicAreaId, menteeIds
 	});
 }
 
-async function findEncounters({ facilityIds, mentorId, menteeIds, sessionFormat, dateFrom, dateTo, cycleId } = {}) {
+async function findEncounters({ facilityIds, mentorId, menteeIds, sessionFormat, dateFrom, dateTo, cycleId, thematicAreaId } = {}) {
 	const where = {};
 	Object.assign(where, inList('facility_id', facilityIds), inList('mentee_id', menteeIds));
 	if (mentorId) where.mentor_id = mentorId;
 	if (sessionFormat && sessionFormat !== 'all') where.mode = sessionFormat;
 	Object.assign(where, dateRange('scheduled_at', dateFrom, dateTo));
+	const assignmentWhere = {};
+	if (cycleId) assignmentWhere.cycle_id = cycleId;
+	if (thematicAreaId) assignmentWhere.thematic_area_id = thematicAreaId;
 	const rows = await ClinicalEncounter.findAll({
 		where,
 		attributes: [
@@ -126,7 +146,7 @@ async function findEncounters({ facilityIds, mentorId, menteeIds, sessionFormat,
 			'scheduled_at', 'started_at', 'ended_at', 'duration_minutes', 'status',
 			'created_at', 'updated_at',
 		],
-		...(cycleId ? { include: [{ model: Assignment, as: 'assignment', attributes: [], required: true, where: { cycle_id: cycleId } }] } : {}),
+		...(Object.keys(assignmentWhere).length ? { include: [{ model: Assignment, as: 'assignment', attributes: [], required: true, where: assignmentWhere }] } : {}),
 		...PLAIN,
 	});
 	return rows;
@@ -145,13 +165,14 @@ async function findCertificates({ menteeIds, cycleId, thematicAreaId, dateFrom, 
 	});
 }
 
-async function findModuleProgress({ menteeIds, cycleId } = {}) {
+async function findModuleProgress({ menteeIds, cycleId, thematicAreaId } = {}) {
 	const where = {};
 	Object.assign(where, inList('mentee_id', menteeIds));
 	if (cycleId) where.cycle_id = cycleId;
 	return LearningModuleProgress.findAll({
 		where,
 		attributes: ['id', 'mentee_id', 'module_id', 'cycle_id', 'status', 'completion_percentage', 'completed_at', 'assigned_at'],
+		...(thematicAreaId ? { include: [{ model: LearningModule, as: 'module', attributes: [], required: true, where: { thematic_area_id: thematicAreaId } }] } : {}),
 		...PLAIN,
 	});
 }
@@ -162,6 +183,25 @@ async function findPublishedModules({ thematicAreaIds = null } = {}) {
 	return LearningModule.findAll({
 		where,
 		attributes: ['id', 'title', 'thematic_area_id', 'status', 'is_published'],
+		...PLAIN,
+	});
+}
+
+async function findMenteeIdsByMentor(mentorId, facilityIds = null) {
+	const base = { mentor_id: mentorId, mentee_id: { [Op.ne]: null } };
+	if (facilityIds) base.facility_id = { [Op.in]: facilityIds };
+	const [fromAssignments, fromAssessments] = await Promise.all([
+		Assignment.findAll({ where: base, attributes: ['mentee_id'], group: ['mentee_id'], ...PLAIN }),
+		Assessment.findAll({ where: base, attributes: ['mentee_id'], group: ['mentee_id'], ...PLAIN }),
+	]);
+	return new Set([...fromAssignments, ...fromAssessments].map((row) => row.mentee_id));
+}
+
+async function findPracticalResults(assessmentIds = []) {
+	if (!assessmentIds.length) return [];
+	return AssessmentPracticalResult.findAll({
+		where: { assessment_id: { [Op.in]: assessmentIds }, status: 'submitted' },
+		attributes: ['id', 'assessment_id', 'module_id', 'practical_score', 'practical_passed', 'practical_percentage', 'evaluated_at', 'submitted_at'],
 		...PLAIN,
 	});
 }
@@ -348,6 +388,8 @@ module.exports = {
 	findScopedFacilities,
 	findMentees,
 	findMenteeIdsByCycle,
+	findMenteeIdsByMentor,
+	findPracticalResults,
 	findAssignments,
 	findAssessments,
 	findEncounters,

@@ -26,6 +26,14 @@ function num(value) {
 	return Number.isFinite(parsed) ? parsed : null;
 }
 
+function truthy(value) {
+	return value === true || value === 1;
+}
+
+function falsy(value) {
+	return value === false || value === 0;
+}
+
 function mean(values) {
 	const clean = values.map(num).filter((value) => value != null);
 	if (!clean.length) return null;
@@ -34,6 +42,10 @@ function mean(values) {
 
 function rate(part, total) {
 	return total ? Math.round((part / total) * 1000) / 10 : 0;
+}
+
+function clampPct(value) {
+	return value == null ? null : Math.min(100, Math.max(0, value));
 }
 
 function daysBetween(start, end) {
@@ -103,13 +115,29 @@ async function buildScope(filters, actor) {
 	};
 }
 
+function narrowCohort(cohort, menteeIdSets) {
+	const allowed = new Set();
+	for (const set of menteeIdSets) {
+		for (const id of set) allowed.add(id);
+	}
+	const mentees = cohort.mentees.filter((mentee) => allowed.has(mentee.id));
+	return {
+		menteeIds: mentees.map((mentee) => mentee.id),
+		mentees,
+		menteeById: new Map(mentees.map((mentee) => [mentee.id, mentee])),
+		maps: cohort.maps,
+	};
+}
+
 // Load the mentee cohort for the request plus lookup maps for names.
+// thematic_area_id and mentor_id are NOT applied to user attributes here;
+// they are enforced at fact level and used to narrow the cohort afterwards,
+// because mentee profiles often leave thematic_area_id unset.
 async function loadCohort(filters, actor, scope) {
 	const mentees = scope.empty
 		? []
 		: await repo.findMentees({
 			facilityIds: scope.facilityIds,
-			thematicAreaId: filters.thematic_area_id,
 			search: filters.search,
 		});
 
@@ -117,6 +145,10 @@ async function loadCohort(filters, actor, scope) {
 	if (filters.cycle_id && cohort.length) {
 		const cycleMenteeIds = await repo.findMenteeIdsByCycle(filters.cycle_id, scope.facilityIds);
 		cohort = cohort.filter((mentee) => cycleMenteeIds.has(mentee.id));
+	}
+	if (filters.mentor_id && cohort.length) {
+		const mentorMenteeIds = await repo.findMenteeIdsByMentor(filters.mentor_id, scope.facilityIds);
+		cohort = cohort.filter((mentee) => mentorMenteeIds.has(mentee.id));
 	}
 
 	const maps = await repo.findLookupMaps();
@@ -126,6 +158,22 @@ async function loadCohort(filters, actor, scope) {
 		menteeById: new Map(cohort.map((mentee) => [mentee.id, mentee])),
 		maps,
 	};
+}
+
+// After fact tables are loaded, narrow the cohort to mentees that actually
+// participate in the filtered facts when thematic_area_id is set (the user
+// column is unreliable) — mentor_id is already applied in loadCohort.
+// Returns { cohort, keep } where keep is a Set of retained mentee ids; the
+// caller should filter fact rows through `keep` as well.
+function applyThematicNarrowing(cohort, factRowsList, thematicAreaId) {
+	if (!thematicAreaId) return { cohort, keep: new Set(cohort.menteeIds) };
+	const sets = factRowsList.map((rows) => new Set(rows.map((row) => row.mentee_id).filter(Boolean)));
+	const narrowed = narrowCohort(cohort, sets);
+	return { cohort: narrowed, keep: new Set(narrowed.menteeIds) };
+}
+
+function filterByMentees(rows, keep) {
+	return rows.filter((row) => keep.has(row.mentee_id));
 }
 
 function facilityLabel(maps, facilityId) {
@@ -168,8 +216,6 @@ function latestAssessmentByMentee(assessments) {
 function isCompetencyPassed(assessment) {
 	if (!assessment) return false;
 	// raw queries return booleans as 1/0 on sqlite and true/false on postgres.
-	const truthy = (value) => value === true || value === 1;
-	const falsy = (value) => value === false || value === 0;
 	if (!truthy(assessment.theory_passed)) return false;
 	return !falsy(assessment.practical_passed);
 }
@@ -179,12 +225,113 @@ function assessmentCompleted(assessment) {
 }
 
 // ---------------------------------------------------------------------------
+// Exam-result derived metrics (authoritative pre/post test scores)
+// ---------------------------------------------------------------------------
+
+// Latest stage result per (mentee, exam, stage).
+function buildStageResults(results, allowedExamIds) {
+	const groups = new Map();
+	for (const row of results) {
+		if (allowedExamIds && !allowedExamIds.has(row.exam_id)) continue;
+		const key = `${row.mentee_id}:${row.exam_id}`;
+		if (!groups.has(key)) groups.set(key, { mentee_id: row.mentee_id, exam_id: row.exam_id, stages: {} });
+		const group = groups.get(key);
+		const current = group.stages[row.stage];
+		if (!current || new Date(row.evaluated_at || 0) > new Date(current.at || 0)) {
+			group.stages[row.stage] = {
+				pct: num(row.percentage),
+				at: row.evaluated_at,
+				passed: truthy(row.passed),
+			};
+		}
+	}
+	return [...groups.values()];
+}
+
+// Per-mentee exam stage index: { mentee_id: { PRE_TEST: {...}, POST_TEST: {...} } }
+// Keeps the most recent result per stage across all of the mentee's exams.
+function buildExamStageIndex(stageGroups) {
+	const index = new Map();
+	for (const group of stageGroups) {
+		const entry = index.get(group.mentee_id) || {};
+		for (const [stage, result] of Object.entries(group.stages)) {
+			const current = entry[stage];
+			if (!current || new Date(result.at || 0) > new Date(current.at || 0)) {
+				entry[stage] = result;
+			}
+		}
+		index.set(group.mentee_id, entry);
+	}
+	return index;
+}
+
+// Lift pairs: one per (mentee, exam) that has both PRE_TEST and POST_TEST.
+function buildLiftPairs(stageGroups, examById, menteeById) {
+	const pairs = [];
+	for (const group of stageGroups) {
+		const pre = group.stages.PRE_TEST;
+		const post = group.stages.POST_TEST;
+		if (!pre || !post || pre.pct == null || post.pct == null) continue;
+		const exam = examById.get(group.exam_id);
+		const mentee = menteeById.get(group.mentee_id);
+		pairs.push({
+			mentee_id: group.mentee_id,
+			exam_id: group.exam_id,
+			cycle_id: exam ? exam.cycle_id : null,
+			thematic_area_id: exam ? exam.thematic_area_id : null,
+			facility_id: mentee ? mentee.facility_id : null,
+			pre_score: pre.pct,
+			post_score: post.pct,
+			lift: Math.round((post.pct - pre.pct) * 100) / 100,
+		});
+	}
+	return pairs;
+}
+
+// Latest submitted practical (OSCE) percentage per mentee, 0-100 scale.
+// Falls back to the legacy 1-5 practical_score * 20 convention.
+function buildPracticalIndex(practicalResults, assessmentById) {
+	const byAssessment = new Map();
+	for (const row of practicalResults) {
+		const current = byAssessment.get(row.assessment_id);
+		const at = row.evaluated_at || row.submitted_at;
+		if (!current || new Date(at || 0) > new Date(current.at || 0)) {
+			byAssessment.set(row.assessment_id, {
+				at,
+				pct: clampPct(num(row.practical_percentage) ?? (num(row.practical_score) != null ? num(row.practical_score) * 20 : null)),
+				passed: truthy(row.practical_passed),
+			});
+		}
+	}
+	const byMentee = new Map();
+	for (const [assessmentId, result] of byAssessment) {
+		const assessment = assessmentById.get(assessmentId);
+		if (!assessment) continue;
+		const current = byMentee.get(assessment.mentee_id);
+		if (!current || new Date(result.at || 0) > new Date(current.at || 0)) {
+			byMentee.set(assessment.mentee_id, result);
+		}
+	}
+	return byMentee;
+}
+
+// Effective thematic area for a mentee: prefer the latest assessment, then
+// assignments, then the user profile (often null).
+function effectiveThematicArea(mentee, assessment, assignments) {
+	if (assessment && assessment.thematic_area_id != null) return assessment.thematic_area_id;
+	for (const row of assignments) {
+		if (row.thematic_area_id != null) return row.thematic_area_id;
+	}
+	return mentee.thematic_area_id || null;
+}
+
+// ---------------------------------------------------------------------------
 // Shared metric computation
 // ---------------------------------------------------------------------------
 
 async function computeOutcomeCore(filters, actor) {
 	const scope = await buildScope(filters, actor);
-	const cohort = await loadCohort(filters, actor, scope);
+	let cohort = await loadCohort(filters, actor, scope);
 	const factFilters = {
 		facilityIds: scope.facilityIds,
 		cycleId: filters.cycle_id,
@@ -194,7 +341,7 @@ async function computeOutcomeCore(filters, actor) {
 		dateFrom: filters.date_from,
 		dateTo: filters.date_to,
 	};
-	const [assessments, assignments, certificates] = await Promise.all([
+	let [assessments, assignments, certificates, examResults] = await Promise.all([
 		repo.findAssessments(factFilters),
 		repo.findAssignments({
 			facilityIds: scope.facilityIds,
@@ -210,18 +357,67 @@ async function computeOutcomeCore(filters, actor) {
 			dateFrom: filters.date_from,
 			dateTo: filters.date_to,
 		}),
+		repo.findExamSubmissionResults({
+			menteeIds: cohort.menteeIds,
+			dateFrom: filters.date_from,
+			dateTo: filters.date_to,
+		}),
 	]);
 
-	const lifts = assessments
-		.filter((row) => row.pre_test_score != null && row.post_test_score != null)
-		.map((row) => row.post_test_score - row.pre_test_score);
+	// Narrow the cohort to mentees participating in the filtered facts, and
+	// drop fact rows belonging to mentees outside the narrowed cohort.
+	const narrowed = applyThematicNarrowing(cohort, [assessments, assignments, certificates], filters.thematic_area_id);
+	cohort = narrowed.cohort;
+	const keep = narrowed.keep;
+	assessments = filterByMentees(assessments, keep);
+	assignments = filterByMentees(assignments, keep);
+	certificates = filterByMentees(certificates, keep);
+	examResults = filterByMentees(examResults, keep);
 
-	const osceScores = assessments.map((row) => row.practical_score).filter((value) => value != null);
+	// Exams carry cycle/thematic_area; filter results through them.
+	const examIds = [...new Set(examResults.map((row) => row.exam_id))];
+	const exams = examIds.length
+		? await repo.findExams({ ids: examIds, cycleId: filters.cycle_id, thematicAreaId: filters.thematic_area_id })
+		: [];
+	const examById = new Map(exams.map((row) => [row.id, row]));
+	const allowedExamIds = new Set(exams.map((row) => row.id));
+	const stageGroups = buildStageResults(examResults, allowedExamIds);
+	const examStageIndex = buildExamStageIndex(stageGroups);
+	const liftPairs = buildLiftPairs(stageGroups, examById, cohort.menteeById);
+
+	const assessmentById = new Map(assessments.map((row) => [row.id, row]));
+	const assessmentIds = [...assessmentById.keys()];
+	const practicalResults = await repo.findPracticalResults(assessmentIds);
+	const practicalIndex = buildPracticalIndex(practicalResults, assessmentById);
+	const latestAssessmentMap = latestAssessmentByMentee(assessments);
+
+	// Per-mentee OSCE score on a 0-100 scale: submitted practical result first,
+	// then the legacy 1-5 assessment.practical_score converted with *20.
+	function osceScoreFor(menteeId) {
+		const practical = practicalIndex.get(menteeId);
+		if (practical && practical.pct != null) return practical.pct;
+		const assessment = latestAssessmentMap.get(menteeId);
+		const legacy = assessment ? num(assessment.practical_score) : null;
+		return legacy != null ? clampPct(legacy * 20) : null;
+	}
+
+	// Per-mentee theory score: latest POST_TEST percentage, then synced
+	// assessment columns as fallback.
+	function theoryScoreFor(menteeId) {
+		const stages = examStageIndex.get(menteeId) || {};
+		const post = stages.POST_TEST;
+		if (post && post.pct != null) return post.pct;
+		const assessment = latestAssessmentMap.get(menteeId);
+		return assessment ? (num(assessment.post_test_score) ?? num(assessment.theory_score)) : null;
+	}
+
+	const lifts = liftPairs.map((pair) => pair.lift);
+	const osceScores = cohort.menteeIds.map(osceScoreFor).filter((value) => value != null);
 
 	const graded = assessments.filter((row) => ['finalized', 'reviewed'].includes(row.status));
 	const passedCount = graded.filter(isCompetencyPassed).length;
 
-	// Average days to complete: earliest assignment -> certificate issuance.
+	// Average days to complete: earliest active assignment -> certificate issuance.
 	const firstAssignmentByMentee = new Map();
 	for (const row of assignments) {
 		if (!row.assigned_at || row.status === 'unassigned' || row.status === 'cancelled') continue;
@@ -244,8 +440,16 @@ async function computeOutcomeCore(filters, actor) {
 		assessments,
 		assignments,
 		certificates,
+		examResults,
+		exams,
+		examById,
+		examStageIndex,
+		liftPairs,
+		practicalIndex,
+		theoryScoreFor,
 		avgKnowledgeLift: mean(lifts),
 		avgOsceScore: mean(osceScores),
+		osceScoreFor,
 		competencyPassRate: rate(passedCount, graded.length),
 		avgDaysToComplete: mean(completionDays),
 		gradedCount: graded.length,
@@ -283,25 +487,25 @@ async function getAdminLearningOutcomes(filters, actor) {
 	const core = await computeOutcomeCore(filters, actor);
 	const buckets = new Map();
 
-	for (const row of core.assessments) {
-		if (row.pre_test_score == null || row.post_test_score == null) continue;
+	for (const pair of core.liftPairs) {
 		let key;
 		let label;
 		if (groupBy === 'thematic_area') {
-			key = row.thematic_area_id;
-			label = thematicLabel(core.cohort.maps, row.thematic_area_id) || `Area ${row.thematic_area_id}`;
+			key = pair.thematic_area_id;
+			label = thematicLabel(core.cohort.maps, pair.thematic_area_id) || `Area ${pair.thematic_area_id}`;
 		} else if (groupBy === 'cycle') {
-			key = row.cycle_id;
-			label = cycleLabel(core.cohort.maps, row.cycle_id) || `Cycle ${row.cycle_id}`;
+			key = pair.cycle_id;
+			label = cycleLabel(core.cohort.maps, pair.cycle_id) || `Cycle ${pair.cycle_id}`;
 		} else {
-			key = row.facility_id;
-			label = regionLabel(core.cohort.maps, row.facility_id) || facilityLabel(core.cohort.maps, row.facility_id) || `Facility ${row.facility_id}`;
+			key = pair.facility_id;
+			label = regionLabel(core.cohort.maps, pair.facility_id) || facilityLabel(core.cohort.maps, pair.facility_id) || `Facility ${pair.facility_id}`;
 		}
 		if (key == null) continue;
-		if (!buckets.has(key)) buckets.set(key, { key, label, pre: [], post: [], count: 0 });
+		if (!buckets.has(key)) buckets.set(key, { key, label, lifts: [], pre: [], post: [], count: 0 });
 		const bucket = buckets.get(key);
-		bucket.pre.push(row.pre_test_score);
-		bucket.post.push(row.post_test_score);
+		bucket.pre.push(pair.pre_score);
+		bucket.post.push(pair.post_score);
+		bucket.lifts.push(pair.lift);
 		bucket.count += 1;
 	}
 
@@ -309,10 +513,10 @@ async function getAdminLearningOutcomes(filters, actor) {
 		group_by: groupBy,
 		group_key: bucket.key,
 		group_label: bucket.label,
-		assessment_count: bucket.count,
+		mentee_exam_count: bucket.count,
 		avg_pre_score: mean(bucket.pre),
 		avg_post_score: mean(bucket.post),
-		avg_knowledge_lift: mean(bucket.post.map((post, index) => post - bucket.pre[index])),
+		avg_knowledge_lift: mean(bucket.lifts),
 	}));
 
 	return { group_by: groupBy, items };
@@ -330,8 +534,8 @@ function bucketKey(date, interval) {
 async function getTrends(filters, actor) {
 	const interval = filters.interval === 'quarter' ? 'quarter' : 'month';
 	const scope = await buildScope(filters, actor);
-	const cohort = await loadCohort(filters, actor, scope);
-	const [results, assessments] = await Promise.all([
+	let cohort = await loadCohort(filters, actor, scope);
+	let [results, assessments] = await Promise.all([
 		repo.findExamSubmissionResults({
 			menteeIds: cohort.menteeIds,
 			dateFrom: filters.date_from,
@@ -352,11 +556,27 @@ async function getTrends(filters, actor) {
 	const examIds = [...new Set(results.map((row) => row.exam_id))];
 	const exams = examIds.length ? await repo.findExams({ ids: examIds, cycleId: filters.cycle_id, thematicAreaId: filters.thematic_area_id }) : [];
 	const allowedExamIds = new Set(exams.map((row) => row.id));
-	const scopedResults = results.filter((row) => allowedExamIds.has(row.exam_id));
+	results = results.filter((row) => allowedExamIds.has(row.exam_id));
+	const narrowedTrends = applyThematicNarrowing(cohort, [assessments, results], filters.thematic_area_id);
+	cohort = narrowedTrends.cohort;
+	const scopedMenteeIds = narrowedTrends.keep;
+	const scopedResults = results.filter((row) => scopedMenteeIds.has(row.mentee_id));
+	const narrowedAssessments = assessments.filter((row) => scopedMenteeIds.has(row.mentee_id));
 
 	const buckets = new Map();
 	const ensure = (key) => {
-		if (!buckets.has(key)) buckets.set(key, { period: key, submissions: 0, passed: 0, assessments_created: 0, assessments_completed: 0 });
+		if (!buckets.has(key)) buckets.set(key, {
+			period: key,
+			submissions: 0,
+			passed: 0,
+			percentages: [],
+			by_stage: {
+				PRE_TEST: { submissions: 0, passed: 0, percentages: [] },
+				POST_TEST: { submissions: 0, passed: 0, percentages: [] },
+			},
+			assessments_created: 0,
+			assessments_completed: 0,
+		});
 		return buckets.get(key);
 	};
 	for (const row of scopedResults) {
@@ -364,9 +584,17 @@ async function getTrends(filters, actor) {
 		if (!key) continue;
 		const bucket = ensure(key);
 		bucket.submissions += 1;
-		if (row.passed) bucket.passed += 1;
+		const pct = num(row.percentage);
+		if (pct != null) bucket.percentages.push(pct);
+		if (truthy(row.passed)) bucket.passed += 1;
+		const stageBucket = bucket.by_stage[row.stage];
+		if (stageBucket) {
+			stageBucket.submissions += 1;
+			if (pct != null) stageBucket.percentages.push(pct);
+			if (truthy(row.passed)) stageBucket.passed += 1;
+		}
 	}
-	for (const row of assessments) {
+	for (const row of narrowedAssessments) {
 		const key = bucketKey(row.created_at, interval);
 		if (!key) continue;
 		const bucket = ensure(key);
@@ -381,6 +609,12 @@ async function getTrends(filters, actor) {
 			interval,
 			submissions: bucket.submissions,
 			pass_rate: rate(bucket.passed, bucket.submissions),
+			avg_percentage: mean(bucket.percentages),
+			by_stage: Object.fromEntries(Object.entries(bucket.by_stage).map(([stage, value]) => [stage, {
+				submissions: value.submissions,
+				pass_rate: rate(value.passed, value.submissions),
+				avg_percentage: mean(value.percentages),
+			}])),
 			assessments_created: bucket.assessments_created,
 			assessments_completed: bucket.assessments_completed,
 			completion_rate: rate(bucket.assessments_completed, bucket.assessments_created),
@@ -391,8 +625,8 @@ async function getTrends(filters, actor) {
 
 async function getTheoryVsPractical(filters, actor) {
 	const core = await computeOutcomeCore(filters, actor);
-	const theoryScores = core.assessments.map((row) => row.theory_score).filter((value) => value != null);
-	const practicalScores = core.assessments.map((row) => row.practical_score).filter((value) => value != null);
+	const theoryScores = core.cohort.menteeIds.map((id) => core.theoryScoreFor(id)).filter((value) => value != null);
+	const practicalScores = core.cohort.menteeIds.map((id) => core.osceScoreFor(id)).filter((value) => value != null);
 	const avgTheory = mean(theoryScores);
 	const avgPractical = mean(practicalScores);
 	return {
@@ -404,11 +638,13 @@ async function getTheoryVsPractical(filters, actor) {
 	};
 }
 
-// Stage timestamps per mentee used by both funnels.
+// ---------------------------------------------------------------------------
+// Cohort funnel (shared by admin + facility variants)
+// ---------------------------------------------------------------------------
 
 async function computeFunnel(filters, actor, { facilityMode = false } = {}) {
 	const scope = await buildScope(filters, actor);
-	const cohort = await loadCohort(filters, actor, scope);
+	let cohort = await loadCohort(filters, actor, scope);
 	const factFilters = {
 		facilityIds: scope.facilityIds,
 		cycleId: filters.cycle_id,
@@ -418,7 +654,7 @@ async function computeFunnel(filters, actor, { facilityMode = false } = {}) {
 		dateFrom: filters.date_from,
 		dateTo: filters.date_to,
 	};
-	const [assessments, assignments, certificates, moduleProgress, publishedModules] = await Promise.all([
+	let [assessments, assignments, certificates, moduleProgress, publishedModules, examResults] = await Promise.all([
 		repo.findAssessments(factFilters),
 		repo.findAssignments({
 			facilityIds: scope.facilityIds,
@@ -434,11 +670,35 @@ async function computeFunnel(filters, actor, { facilityMode = false } = {}) {
 			dateFrom: filters.date_from,
 			dateTo: filters.date_to,
 		}),
-		repo.findModuleProgress({ menteeIds: cohort.menteeIds, cycleId: filters.cycle_id }),
+		repo.findModuleProgress({ menteeIds: cohort.menteeIds, cycleId: filters.cycle_id, thematicAreaId: filters.thematic_area_id }),
 		repo.findPublishedModules(),
+		repo.findExamSubmissionResults({ menteeIds: cohort.menteeIds, dateFrom: filters.date_from, dateTo: filters.date_to }),
 	]);
 
+	const narrowed = applyThematicNarrowing(cohort, [assessments, assignments, certificates], filters.thematic_area_id);
+	cohort = narrowed.cohort;
+	const keep = narrowed.keep;
+	assessments = filterByMentees(assessments, keep);
+	assignments = filterByMentees(assignments, keep);
+	certificates = filterByMentees(certificates, keep);
+	moduleProgress = filterByMentees(moduleProgress, keep);
+	examResults = filterByMentees(examResults, keep);
+
+	// Exam stage presence drives pre/post exam funnel stages.
+	const examIds = [...new Set(examResults.map((row) => row.exam_id))];
+	const exams = examIds.length
+		? await repo.findExams({ ids: examIds, cycleId: filters.cycle_id, thematicAreaId: filters.thematic_area_id })
+		: [];
+	const examStageIndex = buildExamStageIndex(buildStageResults(examResults, new Set(exams.map((row) => row.id))));
+
 	const assessmentByMentee = latestAssessmentByMentee(assessments);
+	const assignmentsByMentee = new Map();
+	for (const row of assignments) {
+		const list = assignmentsByMentee.get(row.mentee_id) || [];
+		list.push(row);
+		assignmentsByMentee.set(row.mentee_id, list);
+	}
+
 	const certByMentee = new Map();
 	for (const cert of certificates) {
 		if (cert.status !== 'issued') continue;
@@ -461,7 +721,7 @@ async function computeFunnel(filters, actor, { facilityMode = false } = {}) {
 	}
 
 	// Modules completion: mentee must have every published module for their
-	// thematic area marked completed (optionally within the filtered cycle).
+	// effective thematic area marked completed (optionally within the cycle).
 	const modulesByThematic = new Map();
 	for (const module of publishedModules) {
 		const list = modulesByThematic.get(module.thematic_area_id) || [];
@@ -469,24 +729,27 @@ async function computeFunnel(filters, actor, { facilityMode = false } = {}) {
 		modulesByThematic.set(module.thematic_area_id, list);
 	}
 	const completedModulesByMentee = new Map();
+	const progressCountByMentee = new Map();
+	const modulesDoneAtByMentee = new Map();
 	for (const row of moduleProgress) {
+		progressCountByMentee.set(row.mentee_id, (progressCountByMentee.get(row.mentee_id) || 0) + 1);
 		if (row.status !== 'completed') continue;
 		const set = completedModulesByMentee.get(row.mentee_id) || new Set();
 		set.add(row.module_id);
 		completedModulesByMentee.set(row.mentee_id, set);
+		if (row.completed_at) {
+			const current = modulesDoneAtByMentee.get(row.mentee_id);
+			if (!current || new Date(row.completed_at) > new Date(current)) modulesDoneAtByMentee.set(row.mentee_id, row.completed_at);
+		}
 	}
-	const modulesDoneAtByMentee = new Map();
-	for (const row of moduleProgress) {
-		if (row.status !== 'completed' || !row.completed_at) continue;
-		const current = modulesDoneAtByMentee.get(row.mentee_id);
-		if (!current || new Date(row.completed_at) > new Date(current)) modulesDoneAtByMentee.set(row.mentee_id, row.completed_at);
-	}
-
-	function modulesComplete(mentee) {
-		const required = modulesByThematic.get(mentee.thematic_area_id) || [];
-		if (!required.length) return false;
+	function modulesComplete(mentee, assessment) {
+		const ta = effectiveThematicArea(mentee, assessment, assignmentsByMentee.get(mentee.id) || []);
+		const required = ta != null ? (modulesByThematic.get(ta) || []) : [];
 		const done = completedModulesByMentee.get(mentee.id) || new Set();
-		return required.every((id) => done.has(id));
+		if (required.length) return required.every((id) => done.has(id));
+		// No thematic area known: fall back to "all tracked progress completed".
+		const total = progressCountByMentee.get(mentee.id) || 0;
+		return total > 0 && done.size >= total;
 	}
 
 	const stages = facilityMode
@@ -503,11 +766,14 @@ async function computeFunnel(filters, actor, { facilityMode = false } = {}) {
 		const assessment = assessmentByMentee.get(mentee.id);
 		const certificate = certByMentee.get(mentee.id);
 		const pairedAt = pairedAtByMentee.get(mentee.id) || null;
-		const modulesDone = modulesComplete(mentee);
+		const modulesDone = modulesComplete(mentee, assessment);
 		const modulesDoneAt = modulesDone ? modulesDoneAtByMentee.get(mentee.id) || null : null;
-		const preAt = assessment ? assessment.pre_test_synced_at || (assessment.pre_test_score != null ? assessment.updated_at : null) : null;
-		const postAt = assessment ? assessment.post_test_synced_at || (assessment.post_test_score != null ? assessment.updated_at : null) : null;
-		const osceAt = assessment ? assessment.practical_assessed_at || (assessment.practical_score != null ? assessment.updated_at : null) : null;
+		const examStages = examStageIndex.get(mentee.id) || {};
+		const preAt = examStages.PRE_TEST ? examStages.PRE_TEST.at
+			: (assessment ? assessment.pre_test_synced_at || (num(assessment.pre_test_score) != null ? assessment.updated_at : null) : null);
+		const postAt = examStages.POST_TEST ? examStages.POST_TEST.at
+			: (assessment ? assessment.post_test_synced_at || (num(assessment.post_test_score) != null ? assessment.updated_at : null) : null);
+		const osceAt = assessment ? assessment.practical_assessed_at || (num(assessment.practical_score) != null ? assessment.updated_at : null) : null;
 		const certAt = certificate ? certificate.issued_at : null;
 		const certReady = Boolean(certAt) || (assessment && ['finalized', 'reviewed'].includes(assessment.status) && isCompetencyPassed(assessment));
 
@@ -617,6 +883,12 @@ async function buildMenteeOutcomeRows(filters, actor) {
 	const core = await computeOutcomeCore(filters, actor);
 	const { maps, menteeById } = core.cohort;
 	const assessmentByMentee = latestAssessmentByMentee(core.assessments);
+	const assignmentsByMentee = new Map();
+	for (const row of core.assignments) {
+		const list = assignmentsByMentee.get(row.mentee_id) || [];
+		list.push(row);
+		assignmentsByMentee.set(row.mentee_id, list);
+	}
 	const certByMentee = new Map();
 	for (const cert of core.certificates) {
 		if (cert.status !== 'issued') continue;
@@ -629,12 +901,17 @@ async function buildMenteeOutcomeRows(filters, actor) {
 	const rows = core.cohort.mentees.map((mentee) => {
 		const assessment = assessmentByMentee.get(mentee.id);
 		const certificate = certByMentee.get(mentee.id);
+		const theoryScore = core.theoryScoreFor(mentee.id);
+		const practicalScore = core.osceScoreFor(mentee.id);
+		const composite = assessment && num(assessment.aggregate_score) != null
+			? num(assessment.aggregate_score)
+			: mean([theoryScore, practicalScore]);
 		const graded = assessment && ['finalized', 'reviewed'].includes(assessment.status);
+		const ta = effectiveThematicArea(mentee, assessment, assignmentsByMentee.get(mentee.id) || []);
 		let status;
 		if (certificate) status = 'Passed';
 		else if (graded && isCompetencyPassed(assessment)) status = 'Cert Ready';
 		else if (assessment && assessment.status === 'in_review') status = 'Needs Remediation';
-		else if (assessment) status = 'Incomplete';
 		else status = 'Incomplete';
 		return {
 			mentee_id: mentee.id,
@@ -642,11 +919,11 @@ async function buildMenteeOutcomeRows(filters, actor) {
 			license_registration_id: null, // not stored in current schema
 			facility_id: mentee.facility_id,
 			facility_name: facilityLabel(maps, mentee.facility_id),
-			thematic_area_id: assessment ? assessment.thematic_area_id : mentee.thematic_area_id,
-			thematic_area: thematicLabel(maps, assessment ? assessment.thematic_area_id : mentee.thematic_area_id),
-			theory_score: assessment ? assessment.theory_score : null,
-			practical_score: assessment ? assessment.practical_score : null,
-			composite_score: assessment ? assessment.aggregate_score : null,
+			thematic_area_id: ta,
+			thematic_area: thematicLabel(maps, ta),
+			theory_score: theoryScore,
+			practical_score: practicalScore,
+			composite_score: composite,
 			completion_date: certificate ? certificate.issued_at : (assessment ? assessment.finalized_at || assessment.updated_at : null),
 			status,
 			cert_or_cpd_status: certificate ? 'issued' : (graded ? 'pending' : 'none'),
@@ -714,17 +991,29 @@ function stalledStats(core) {
 	};
 }
 
+const NARROWING_FILTERS = ['thematic_area_id', 'cycle_id'];
+
 async function getFacilityComparison(filters, actor) {
 	assertReportAccess(actor);
-	const facilities = filters.facility_id
-		? await repo.findScopedFacilities({ facility_id: filters.facility_id })
-		: await repo.findScopedFacilities({});
+	// Pre-filter the facility list by the geo params so region/zone/woreda
+	// actually narrow the matrix.
+	const facilities = await repo.findScopedFacilities({
+		region: filters.region,
+		zone_or_subcity: filters.zone_or_subcity,
+		woreda: filters.woreda,
+		facility_id: filters.facility_id,
+		search: filters.search,
+	});
+
+	const hasNarrowing = NARROWING_FILTERS.some((key) => filters[key]) || filters.date_from || filters.date_to;
 
 	const perFacility = [];
 	for (const facility of facilities) {
-		const facilityFilters = { ...filters, facility_id: facility.id, region: undefined, zone_or_subcity: undefined, woreda: undefined };
+		// `search` filters the facility list itself, not the mentee cohort.
+		const facilityFilters = { ...filters, facility_id: facility.id, region: undefined, zone_or_subcity: undefined, woreda: undefined, search: undefined };
 		const core = await computeOutcomeCore(facilityFilters, actor);
 		const menteeCount = core.cohort.menteeIds.length;
+		if (hasNarrowing && menteeCount === 0) continue;
 		const certified = core.certificates.filter((cert) => cert.status === 'issued').length;
 		const stalled = stalledStats(core);
 		perFacility.push({
@@ -776,17 +1065,16 @@ async function getFacilityOutcomeSummary(filters, actor) {
 	const core = await computeOutcomeCore(filters, actor);
 	const scope = core.scope;
 
-	const [encounters] = await Promise.all([
-		repo.findEncounters({
-			facilityIds: scope.facilityIds,
-			mentorId: filters.mentor_id,
-			menteeIds: core.cohort.menteeIds,
-			sessionFormat: filters.session_format,
-			dateFrom: filters.date_from,
-			dateTo: filters.date_to,
-			cycleId: filters.cycle_id,
-		}),
-	]);
+	const keepIds = await thematicMenteeIds(scope, core.cohort, filters.thematic_area_id);
+	const encounters = await repo.findEncounters({
+		facilityIds: scope.facilityIds,
+		mentorId: filters.mentor_id,
+		menteeIds: [...keepIds],
+		sessionFormat: filters.session_format,
+		dateFrom: filters.date_from,
+		dateTo: filters.date_to,
+		cycleId: filters.cycle_id,
+	});
 
 	const sessionTotal = encounters.filter((row) => row.status !== 'draft' && row.status !== 'cancelled').length;
 	const sessionCompleted = encounters.filter((row) => row.status === 'completed').length;
@@ -830,25 +1118,35 @@ async function getFacilityLiftTrends(filters, actor) {
 	const groupBy = ['cycle', 'thematic_area'].includes(filters.group_by) ? filters.group_by : 'cycle';
 	const core = await computeOutcomeCore(filters, actor);
 	const buckets = new Map();
-	for (const row of core.assessments) {
-		if (row.pre_test_score == null || row.post_test_score == null) continue;
-		const key = groupBy === 'cycle' ? row.cycle_id : row.thematic_area_id;
+	for (const pair of core.liftPairs) {
+		const key = groupBy === 'cycle' ? pair.cycle_id : pair.thematic_area_id;
 		if (key == null) continue;
 		if (!buckets.has(key)) buckets.set(key, { key, lifts: [], count: 0, osce: [], passed: 0, graded: 0 });
 		const bucket = buckets.get(key);
-		bucket.lifts.push(row.post_test_score - row.pre_test_score);
-		if (row.practical_score != null) bucket.osce.push(row.practical_score);
-		if (['finalized', 'reviewed'].includes(row.status)) {
-			bucket.graded += 1;
-			if (isCompetencyPassed(row)) bucket.passed += 1;
-		}
+		bucket.lifts.push(pair.lift);
 		bucket.count += 1;
+	}
+	// Attach OSCE + pass rates per group. Iterate the same lift pairs so the
+	// group key (exam cycle / exam thematic area) matches the lift buckets.
+	const assessmentByMentee = latestAssessmentByMentee(core.assessments);
+	for (const pair of core.liftPairs) {
+		const key = groupBy === 'cycle' ? pair.cycle_id : pair.thematic_area_id;
+		if (key == null) continue;
+		const bucket = buckets.get(key);
+		if (!bucket) continue;
+		const osce = core.osceScoreFor(pair.mentee_id);
+		if (osce != null) bucket.osce.push(osce);
+		const assessment = assessmentByMentee.get(pair.mentee_id);
+		if (assessment && ['finalized', 'reviewed'].includes(assessment.status)) {
+			bucket.graded += 1;
+			if (isCompetencyPassed(assessment)) bucket.passed += 1;
+		}
 	}
 	const items = [...buckets.values()].map((bucket) => ({
 		group_by: groupBy,
 		group_key: bucket.key,
 		group_label: groupBy === 'cycle' ? cycleLabel(core.cohort.maps, bucket.key) : thematicLabel(core.cohort.maps, bucket.key),
-		assessment_count: bucket.count,
+		mentee_exam_count: bucket.count,
 		avg_knowledge_lift: mean(bucket.lifts),
 		avg_osce_score: mean(bucket.osce),
 		pass_cert_ready_rate: rate(bucket.passed, bucket.graded),
@@ -861,14 +1159,32 @@ async function getFacilityFunnel(filters, actor) {
 	return computeFunnel(filters, actor, { facilityMode: true });
 }
 
+// Mentee ids participating in a thematic area, derived from assignments and
+// assessments (the mentee profile column is unreliable). Used to filter
+// encounters, which have no thematic_area_id of their own.
+async function thematicMenteeIds(scope, cohort, thematicAreaId) {
+	if (!thematicAreaId) return new Set(cohort.menteeIds);
+	const [assignments, assessments] = await Promise.all([
+		repo.findAssignments({ facilityIds: scope.facilityIds, thematicAreaId, menteeIds: cohort.menteeIds }),
+		repo.findAssessments({ facilityIds: scope.facilityIds, thematicAreaId, menteeIds: cohort.menteeIds }),
+	]);
+	const cohortIds = new Set(cohort.menteeIds);
+	const keep = new Set();
+	for (const row of [...assignments, ...assessments]) {
+		if (cohortIds.has(row.mentee_id)) keep.add(row.mentee_id);
+	}
+	return keep;
+}
+
 async function getSessionAttendance(filters, actor) {
 	assertReportAccess(actor);
 	const scope = await buildScope(filters, actor);
 	const cohort = await loadCohort(filters, actor, scope);
+	const keepIds = await thematicMenteeIds(scope, cohort, filters.thematic_area_id);
 	const encounters = await repo.findEncounters({
 		facilityIds: scope.facilityIds,
 		mentorId: filters.mentor_id,
-		menteeIds: cohort.menteeIds,
+		menteeIds: [...keepIds],
 		sessionFormat: filters.session_format,
 		dateFrom: filters.date_from,
 		dateTo: filters.date_to,
@@ -925,10 +1241,11 @@ async function getSessionAttendanceLog(filters, actor) {
 	assertReportAccess(actor);
 	const scope = await buildScope(filters, actor);
 	const cohort = await loadCohort(filters, actor, scope);
+	const keepIds = await thematicMenteeIds(scope, cohort, filters.thematic_area_id);
 	const encounters = await repo.findEncounters({
 		facilityIds: scope.facilityIds,
 		mentorId: filters.mentor_id,
-		menteeIds: cohort.menteeIds,
+		menteeIds: [...keepIds],
 		sessionFormat: filters.session_format,
 		dateFrom: filters.date_from,
 		dateTo: filters.date_to,
@@ -954,11 +1271,12 @@ async function getSessionAttendanceLog(filters, actor) {
 async function getMentorPerformance(filters, actor) {
 	assertReportAccess(actor);
 	const scope = await buildScope(filters, actor);
-	const cohort = await loadCohort(filters, actor, scope);
-	const [encounters, assessments] = await Promise.all([
+	let cohort = await loadCohort(filters, actor, scope);
+	const keepIds = await thematicMenteeIds(scope, cohort, filters.thematic_area_id);
+	let [encounters, assessments, examResults] = await Promise.all([
 		repo.findEncounters({
 			facilityIds: scope.facilityIds,
-			menteeIds: cohort.menteeIds,
+			menteeIds: [...keepIds],
 			sessionFormat: filters.session_format,
 			dateFrom: filters.date_from,
 			dateTo: filters.date_to,
@@ -973,8 +1291,20 @@ async function getMentorPerformance(filters, actor) {
 			dateFrom: filters.date_from,
 			dateTo: filters.date_to,
 		}),
+		repo.findExamSubmissionResults({ menteeIds: cohort.menteeIds, dateFrom: filters.date_from, dateTo: filters.date_to }),
 	]);
+	const narrowed = applyThematicNarrowing(cohort, [assessments, encounters.map((row) => ({ mentee_id: row.mentee_id }))], filters.thematic_area_id);
+	cohort = narrowed.cohort;
+	const keep = narrowed.keep;
 	const { maps } = cohort;
+	encounters = filterByMentees(encounters, keep);
+	assessments = filterByMentees(assessments, keep);
+	examResults = filterByMentees(examResults, keep);
+
+	// Exam stage timestamps per mentee for unlock/review turnaround.
+	const examIds = [...new Set(examResults.map((row) => row.exam_id))];
+	const exams = examIds.length ? await repo.findExams({ ids: examIds, cycleId: filters.cycle_id, thematicAreaId: filters.thematic_area_id }) : [];
+	const examStageIndex = buildExamStageIndex(buildStageResults(examResults, new Set(exams.map((row) => row.id))));
 
 	const byMentor = new Map();
 	const ensure = (mentorId) => {
@@ -1001,16 +1331,22 @@ async function getMentorPerformance(filters, actor) {
 	}
 
 	const latestByMentee = latestAssessmentByMentee(assessments);
+	const scopedMenteeIds = new Set(cohort.menteeIds);
 	for (const assessment of assessments) {
+		if (!scopedMenteeIds.has(assessment.mentee_id)) continue;
 		const entry = ensure(assessment.mentor_id);
-		const unlockDays = daysBetween(assessment.pre_test_synced_at, assessment.post_test_synced_at);
+		const examStages = examStageIndex.get(assessment.mentee_id) || {};
+		const preAt = examStages.PRE_TEST ? examStages.PRE_TEST.at : assessment.pre_test_synced_at;
+		const postAt = examStages.POST_TEST ? examStages.POST_TEST.at : assessment.post_test_synced_at;
+		const unlockDays = daysBetween(preAt, postAt);
 		if (unlockDays != null) entry.unlocks.push(unlockDays);
-		const reviewDays = daysBetween(assessment.post_test_synced_at, assessment.practical_assessed_at);
+		const reviewDays = daysBetween(postAt, assessment.practical_assessed_at);
 		if (reviewDays != null) entry.osceReviews.push(reviewDays);
 	}
 	// Overdue actions: mentees assigned to mentor whose latest assessment is stalled.
 	const now = Date.now();
 	for (const assessment of latestByMentee.values()) {
+		if (!scopedMenteeIds.has(assessment.mentee_id)) continue;
 		if (filters.mentor_id && assessment.mentor_id !== filters.mentor_id) continue;
 		if (assessmentCompleted(assessment) || isCompetencyPassed(assessment)) continue;
 		const last = [assessment.post_test_synced_at, assessment.pre_test_synced_at, assessment.updated_at]
@@ -1130,7 +1466,7 @@ const ADMIN_EXPORTS = {
 			{ label: 'group_by', value: (r) => r.group_by },
 			{ label: 'group_key', value: (r) => r.group_key },
 			{ label: 'group_label', value: (r) => r.group_label },
-			{ label: 'assessment_count', value: (r) => r.assessment_count },
+			{ label: 'mentee_exam_count', value: (r) => r.mentee_exam_count },
 			{ label: 'avg_pre_score', value: (r) => r.avg_pre_score },
 			{ label: 'avg_post_score', value: (r) => r.avg_post_score },
 			{ label: 'avg_knowledge_lift', value: (r) => r.avg_knowledge_lift },
@@ -1211,7 +1547,7 @@ const FACILITY_EXPORTS = {
 			{ label: 'group_by', value: (r) => r.group_by },
 			{ label: 'group_key', value: (r) => r.group_key },
 			{ label: 'group_label', value: (r) => r.group_label },
-			{ label: 'assessment_count', value: (r) => r.assessment_count },
+			{ label: 'mentee_exam_count', value: (r) => r.mentee_exam_count },
 			{ label: 'avg_knowledge_lift', value: (r) => r.avg_knowledge_lift },
 			{ label: 'avg_osce_score', value: (r) => r.avg_osce_score },
 			{ label: 'pass_cert_ready_rate', value: (r) => r.pass_cert_ready_rate },
